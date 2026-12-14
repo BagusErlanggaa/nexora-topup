@@ -1,0 +1,375 @@
+'use strict';
+// Toko reseller LANZ STORE ID (NEXORA). Tanpa dependensi, butuh Node.js 18+
+const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
+const ROOT = __dirname, DATA = path.join(ROOT, 'data'), PUB = path.join(ROOT, 'public'), UP = path.join(PUB, 'uploads');
+fs.mkdirSync(DATA, { recursive: true }); fs.mkdirSync(UP, { recursive: true });
+
+// ---------- .env ----------
+try {
+  for (const l of fs.readFileSync(path.join(ROOT, '.env'), 'utf8').split(/\r?\n/)) {
+    const m = l.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
+    if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^["']|["']$/g, '');
+  }
+} catch {}
+const API_ID = process.env.API_ID, API_KEY = process.env.API_KEY;
+const BASE_URL = process.env.BASE_URL || 'https://www.lanzstoreid.com/api/v1';
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
+const PORT = +process.env.PORT || 3000;
+const QRIS_KEY = process.env.QRIS_API_KEY, QRIS_URL = process.env.QRIS_URL || 'https://ariepulsa.com/api/qrisgo.php';
+if (!QRIS_KEY) console.warn('! QRIS_API_KEY belum diisi di file .env');
+if (!API_ID || !API_KEY) console.warn('! API_ID / API_KEY belum diisi di file .env');
+if (!ADMIN_PASSWORD) console.warn('! ADMIN_PASSWORD belum diisi di file .env, login admin dinonaktifkan');
+
+// ---------- penyimpanan JSON ----------
+const rd = (f, d) => { try { return JSON.parse(fs.readFileSync(path.join(DATA, f), 'utf8')); } catch { return d; } };
+const wr = (f, v) => { const p = path.join(DATA, f); fs.writeFileSync(p + '.tmp', JSON.stringify(v, null, 2)); fs.renameSync(p + '.tmp', p); };
+
+const saved = rd('settings.json', {});
+const settings = {
+  storeName: saved.storeName || 'NEXORA',
+  whatsapp: saved.whatsapp || '',
+  feeMode: saved.feeMode === 'buyer' ? 'buyer' : 'store',
+  rounding: saved.rounding || 100,
+  profit: {
+    default: (saved.profit && saved.profit.default) || { mode: 'percent', value: 10 },
+    byType: (saved.profit && saved.profit.byType) || {},
+    byService: (saved.profit && saved.profit.byService) || {},
+  },
+  // per kategori: { show: true|false (tanpa nilai = otomatis), img: "/uploads/xxx.png" }
+  cats: saved.cats || {},
+};
+let orders = rd('orders.json', []);
+const saveSettings = () => wr('settings.json', settings);
+const saveOrders = () => wr('orders.json', orders);
+
+// ---------- klien API LANZ ----------
+async function lanz(method, p, body) {
+  const r = await fetch(BASE_URL + p, {
+    method,
+    headers: { 'X-API-ID': API_ID, 'X-API-KEY': API_KEY, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(25000),
+  });
+  let json; try { json = await r.json(); } catch { json = { success: false, message: 'Respons provider tidak valid' }; }
+  return { status: r.status, json };
+}
+
+// ---------- katalog (cache 2 menit, batas API 60 req/menit) ----------
+let cache = { t: 0, items: [] };
+async function loadItems(force) {
+  if (!force && cache.items.length && Date.now() - cache.t < 120000) return cache.items;
+  try {
+    const { status, json } = await lanz('GET', '/services');
+    if (status !== 200 || !json.data) throw new Error(json.message || 'HTTP ' + status);
+    const d = json.data, out = [];
+    for (const s of d.game_topup || []) if (s.aktif !== false)
+      out.push({ key: `game_topup:${s.service_id}`, type: 'game_topup', service_id: s.service_id, category: s.category || 'Game', name: s.name, base: +s.harga, per: 1, provider_status: s.status_provider });
+    for (const a of d.premium_apps || []) for (const v of a.variants || [])
+      out.push({ key: `premium_app:${a.service_id}:${v.variant_id}`, type: 'premium_app', service_id: a.service_id, variant_id: v.variant_id, category: a.nama, name: v.nama, base: +v.harga, per: 1, stok: v.stok });
+    cache = { t: Date.now(), items: out };
+  } catch (e) {
+    if (!cache.items.length) throw e;
+  }
+  return cache.items;
+}
+
+// ---------- filter kategori: hanya game pilihan toko + aplikasi premium ----------
+// Kategori "game_topup" dari provider bercampur dengan pulsa, paket data, PLN, e-money, dll.
+// Hanya game di daftar ini yang tampil. Pencocokan memakai potongan nama (huruf kecil, tanpa spasi dan tanda baca).
+// Game di luar daftar bisa dimunculkan manual lewat tab "Game dan gambar" di admin.
+const GAMES = ['mobilelegends', 'freefire', 'pubg', 'honorofkings', 'arenaofvalor', 'magicchess', 'roblox', 'aethergazer', 'arenabreakout', 'asphalt', 'au2', 'bethekin', 'bloodstrike', 'callofduty', 'dragonnest', 'dragonheir', 'eggyparty', 'fcmobile', 'footballmaster', 'garena', 'growtopia', 'gunsofglory', 'harrypotter', 'heroesevolved', 'honkaiimpact', 'honkaistarrail', 'identityv', 'kingofavalon', 'kingschoice', 'laplace', 'leagueoflegends', 'lifeafter', 'lordsmobile', 'metalslug', 'moonlightblade', 'muorigin', 'octopath', 'onepunch', 'pixelgun', 'pointblank', 'punishinggrayraven', 'ragnarokmeternal', 'ragnarokorigin', 'revelation', 'sausageman', 'smashlegends', 'snowbreak', 'speeddrifters', 'stateofsurvival', 'stumbleguys', 'supersus', 'theants', 'tomandjerry', 'toweroffantasy', 'undawn', 'valorant', 'watcherofrealms', 'wavegame'];
+const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
+const isGame = c => { const n = slug(c); return GAMES.some(g => n.includes(g)); };
+const ck = i => `${i.type}|${i.category}`;
+const autoShow = i => i.type === 'premium_app' || isGame(i.category);
+const shown = i => { const c = settings.cats[ck(i)]; return c && typeof c.show === 'boolean' ? c.show : autoShow(i); };
+const imgOf = i => (settings.cats[ck(i)] || {}).img || null;
+
+// ---------- profit ----------
+const ruleOf = i => settings.profit.byService[i.key] || settings.profit.byType[i.type] || settings.profit.default;
+function unitSell(i) {
+  const r = ruleOf(i);
+  let s = r.mode === 'flat' ? i.base + Number(r.value) : i.base * (1 + Number(r.value) / 100);
+  s = Math.round(s * 1000) / 1000;
+  const x = settings.rounding || 1;
+  return Math.ceil(s / x) * x;
+}
+const totals = i => ({ base_total: i.base, sell_total: Math.max(i.base, unitSell(i)) });
+const pubItem = i => ({ key: i.key, type: i.type, category: i.category, name: i.name, price: unitSell(i), per: i.per, min: i.min, max: i.max, stok: i.stok, provider_status: i.provider_status, img: imgOf(i) });
+
+// ---------- util ----------
+const send = (res, code, obj, headers = {}) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers }); res.end(JSON.stringify(obj)); };
+const readBody = req => new Promise((ok, no) => {
+  let b = ''; req.on('data', c => { b += c; if (b.length > 60000) { no(new Error('Body terlalu besar')); req.destroy(); } });
+  req.on('end', () => { try { ok(b ? JSON.parse(b) : {}); } catch { ok({}); } });
+});
+const readRaw = (req, max) => new Promise((ok, no) => {
+  const a = []; let n = 0;
+  req.on('data', c => { n += c.length; if (n > max) { no(new Error('Ukuran gambar maksimal 2 MB.')); req.destroy(); } else a.push(c); });
+  req.on('end', () => ok(Buffer.concat(a))); req.on('error', no);
+});
+const normWa = s => { s = String(s || '').replace(/\D/g, ''); return s.startsWith('0') ? '62' + s.slice(1) : s; };
+const hits = new Map();
+const limited = (ip, max) => { const n = Date.now(), a = (hits.get(ip) || []).filter(t => n - t < 60000); a.push(n); hits.set(ip, a); return a.length > max; };
+const ipOf = req => req.socket.remoteAddress || '';
+const FINAL = ['success', 'failed', 'completed'];
+
+function statusLabel(o) {
+  if (o.status === 'waiting_payment') return 'Menunggu pembayaran';
+  if (o.status === 'expired') return 'Pembayaran kedaluwarsa';
+  if (o.status === 'rejected') return 'Dibatalkan';
+  if (o.status === 'paid') return 'Pembayaran diterima, sedang diteruskan';
+  return { pending: 'Menunggu diproses', processing: 'Sedang diproses', success: 'Selesai', completed: 'Selesai', failed: 'Gagal, dana akan dikembalikan' }[o.provider_status] || 'Sedang diproses';
+}
+const pubOrder = o => ({ code: o.code, created: o.created, name: o.name, category: o.category, target: o.target, zone_id: o.zone_id, total: o.sell_total, status: o.status, provider_status: o.provider_status, label: statusLabel(o),
+  pay: o.status === 'waiting_payment' ? { link_qr: o.pay.link_qr, link_payment: o.pay.link_payment, total: o.pay.total, expires_at: o.expires_at } : undefined });
+
+async function syncOrder(o) {
+  if (!o.invoice_no || FINAL.includes(o.provider_status)) return;
+  if (o.synced && Date.now() - o.synced < 15000) return;
+  o.synced = Date.now();
+  const { json } = await lanz('GET', '/order/' + encodeURIComponent(o.invoice_no));
+  if (json && json.success && json.data && json.data.status) { o.provider_status = json.data.status; saveOrders(); }
+}
+
+// ---------- payment gateway QRISGO ----------
+const busy = new Set();
+async function qris(action, fields) {
+  const r = await fetch(QRIS_URL, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ api_key: QRIS_KEY, action, ...fields }), signal: AbortSignal.timeout(30000) });
+  try { return await r.json(); } catch { return { status: false, data: { pesan: 'Respons gateway tidak valid' } }; }
+}
+function parsePay(j) {
+  const s = String((j.data && (j.data.status || j.data.status_deposit)) || '').toLowerCase();
+  if (/succ|sukses|berhasil|paid|lunas/.test(s)) return 'paid';
+  if (/fail|gagal|expire|kadaluarsa|cancel|batal/.test(s)) return 'dead';
+  return 'pending';
+}
+async function fulfill(o) {
+  if (o.status !== 'paid' || o.invoice_no || busy.has(o.code)) return { ok: false, error: 'Pesanan tidak bisa dikirim.' };
+  busy.add(o.code);
+  try {
+    const body = { tipe_produk: o.type, service_id: o.service_id, target: o.target };
+    if (o.zone_id) body.zone_id = o.zone_id;
+    if (o.type === 'premium_app') body.variant_id = o.variant_id;
+    const { status, json } = await lanz('POST', '/order', body);
+    if (json.success && json.data && (status === 201 || status === 200)) {
+      Object.assign(o, { status: 'processing', invoice_no: json.data.invoice_no, provider_status: json.data.status || 'pending', provider_cost: json.data.total_harga, provider_error: null });
+      saveOrders(); return { ok: true };
+    }
+    o.attempts = (o.attempts || 0) + 1; o.last_try = Date.now();
+    o.provider_error = (status === 402 ? 'Saldo LS tidak cukup. ' : '') + (json.message || 'HTTP ' + status); saveOrders();
+    return { ok: false, error: o.provider_error, status };
+  } catch (e) {
+    o.attempts = (o.attempts || 0) + 1; o.last_try = Date.now(); o.provider_error = e.message; saveOrders();
+    return { ok: false, error: e.message };
+  } finally { busy.delete(o.code); }
+}
+async function checkPay(o) {
+  if (o.status !== 'waiting_payment' || (o.checked && Date.now() - o.checked < 4000)) return;
+  o.checked = Date.now();
+  const j = await qris('status-deposit', { kode_deposit: o.code });
+  if (j.status !== true) return;
+  const st = parsePay(j);
+  if (st === 'paid') { o.status = 'paid'; o.paid_at = new Date().toISOString(); saveOrders(); await fulfill(o); }
+  else if (st === 'dead' || Date.now() > o.expires_at + 120000) { o.status = 'expired'; saveOrders(); }
+}
+let polling = false;
+setInterval(async () => {
+  if (polling) return; polling = true;
+  try {
+    for (const o of orders.filter(x => x.status === 'waiting_payment')) await checkPay(o).catch(() => {});
+    for (const o of orders.filter(x => x.status === 'paid' && !x.invoice_no && (x.attempts || 0) < 10 && Date.now() - (x.last_try || 0) > 60000)) await fulfill(o);
+  } finally { polling = false; }
+}, 8000);
+
+// ---------- API publik ----------
+async function pub(req, res, u, p, m) {
+  if (p === '/api/public' && m === 'GET') {
+    try {
+      const items = (await loadItems()).filter(shown);
+      return send(res, 200, { store: { name: settings.storeName, whatsapp: settings.whatsapp }, items: items.map(pubItem) });
+    } catch (e) { return send(res, 502, { error: 'Katalog belum bisa dimuat: ' + e.message }); }
+  }
+  if (p === '/api/orders' && m === 'POST') {
+    if (limited(ipOf(req), 8)) return send(res, 429, { error: 'Terlalu banyak permintaan, coba lagi sebentar.' });
+    const b = await readBody(req);
+    const items = await loadItems().catch(() => []);
+    const it = items.find(x => x.key === b.key);
+    if (!it || !shown(it)) return send(res, 404, { error: 'Layanan tidak ditemukan.' });
+    const target = String(b.target || '').trim().slice(0, 300), zone = String(b.zone_id || '').trim().slice(0, 20);
+    const wa = normWa(b.whatsapp), name = String(b.name || '').trim().slice(0, 60);
+    if (!target) return send(res, 422, { error: it.type === 'game_topup' ? 'ID game wajib diisi.' : 'Email atau kontak akun wajib diisi.' });
+    if (wa.length < 9 || wa.length > 16) return send(res, 422, { error: 'Nomor WhatsApp tidak valid.' });
+    if (it.type === 'premium_app' && it.stok === 0) return send(res, 422, { error: 'Stok varian ini habis.' });
+    const t = totals(it);
+    if (t.sell_total < 1000) return send(res, 422, { error: 'Nominal di bawah minimum pembayaran QRIS (Rp1.000).' });
+    const code = 'ORD-' + crypto.randomBytes(4).toString('hex').toUpperCase();
+    const g = await qris('get-deposit', { jumlah: String(t.sell_total), reff_id: code, type_fee: settings.feeMode === 'buyer' ? '1' : '2' }).catch(e => ({ status: false, data: { pesan: e.message } }));
+    if (g.status !== true) { console.error('QRIS gagal:', g); return send(res, 502, { error: 'QRIS belum bisa dibuat: ' + ((g.data && g.data.pesan) || 'gateway bermasalah') }); }
+    const d = g.data || {}, paid = [d.total_bayar, d.jumlah_bayar, d.total, d.jumlah].map(Number).find(n => n > t.sell_total);
+    const o = {
+      code, created: new Date().toISOString(), expires_at: Date.now() + 15 * 60000,
+      key: it.key, type: it.type, service_id: it.service_id, variant_id: it.variant_id, category: it.category, name: it.name,
+      target, zone_id: zone, quantity: 1, whatsapp: wa, customer: name, ...t, status: 'waiting_payment',
+      fee: settings.feeMode === 'store' ? 150 + Math.ceil(t.sell_total * 0.01) : 0,
+      pay: { link_qr: d.link_qr, link_payment: d.link_payment, total: settings.feeMode === 'buyer' ? paid || null : null },
+    };
+    orders.unshift(o); saveOrders();
+    return send(res, 201, { order: pubOrder(o) });
+  }
+  const mo = p.match(/^\/api\/orders\/([A-Z0-9-]+)$/i);
+  if (mo && m === 'GET') {
+    if (limited(ipOf(req), 30)) return send(res, 429, { error: 'Terlalu banyak permintaan.' });
+    const o = orders.find(x => x.code === mo[1].toUpperCase());
+    if (!o || normWa(u.searchParams.get('wa')) !== o.whatsapp) return send(res, 404, { error: 'Pesanan tidak ditemukan. Cek kode dan nomor WhatsApp.' });
+    await checkPay(o).catch(() => {});
+    await syncOrder(o).catch(() => {});
+    return send(res, 200, { order: pubOrder(o) });
+  }
+  return send(res, 404, { error: 'Tidak ditemukan' });
+}
+
+// ---------- admin ----------
+const sessions = new Map();
+const sha = s => crypto.createHash('sha256').update(String(s)).digest();
+const cookieOf = req => Object.fromEntries((req.headers.cookie || '').split(/;\s*/).filter(Boolean).map(c => { const i = c.indexOf('='); return [c.slice(0, i), c.slice(i + 1)]; }));
+const isAdmin = req => { const t = cookieOf(req).adm, e = t && sessions.get(t); if (e && e > Date.now()) return true; sessions.delete(t); return false; };
+const cleanRule = r => { if (!r) return null; const v = Number(r.value); return ['percent', 'flat'].includes(r.mode) && isFinite(v) && v >= 0 ? { mode: r.mode, value: v } : null; };
+const adminOrder = o => ({ ...o, label: statusLabel(o) });
+const realCost = o => (o.provider_cost != null ? o.provider_cost : o.base_total) + (o.fee || 0);
+
+// Deteksi tipe gambar dari byte awal file, bukan dari header yang dikirim browser
+function imgExt(b) {
+  if (b.length > 8 && b.slice(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return '.png';
+  if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return '.jpg';
+  if (b.length > 12 && b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WEBP') return '.webp';
+  return null;
+}
+const dropImg = url => { if (url && /^\/uploads\/[\w.-]+$/.test(url)) fs.rm(path.join(UP, path.basename(url)), () => {}); };
+
+async function adm(req, res, u, p, m) {
+  if (p === '/admin/api/login' && m === 'POST') {
+    if (limited(ipOf(req), 6)) return send(res, 429, { error: 'Terlalu banyak percobaan login.' });
+    const b = await readBody(req);
+    if (!ADMIN_PASSWORD) return send(res, 403, { error: 'ADMIN_PASSWORD belum diatur di .env' });
+    if (!crypto.timingSafeEqual(sha(b.password), sha(ADMIN_PASSWORD))) return send(res, 401, { error: 'Password salah.' });
+    const t = crypto.randomBytes(24).toString('hex'); sessions.set(t, Date.now() + 12 * 3600e3);
+    return send(res, 200, { ok: true }, { 'Set-Cookie': `adm=${t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200` });
+  }
+  if (!isAdmin(req)) return send(res, 401, { error: 'Belum login' });
+  if (p === '/admin/api/logout') { sessions.delete(cookieOf(req).adm); return send(res, 200, { ok: true }, { 'Set-Cookie': 'adm=; Max-Age=0; Path=/' }); }
+
+  if (p === '/admin/api/summary') {
+    const bal = await lanz('GET', '/balance').catch(e => ({ json: { success: false, message: e.message } }));
+    const live = orders.filter(o => o.status === 'processing' && o.provider_status !== 'failed');
+    return send(res, 200, {
+      balance: bal.json.success ? bal.json.data : null, balanceError: bal.json.success ? null : bal.json.message,
+      waiting: orders.filter(o => o.status === 'waiting_payment').length, processing: orders.filter(o => o.status === 'processing' && !FINAL.includes(o.provider_status)).length,
+      done: orders.filter(o => ['success', 'completed'].includes(o.provider_status)).length,
+      revenue: live.reduce((s, o) => s + o.sell_total, 0), profit: live.reduce((s, o) => s + o.sell_total - realCost(o), 0),
+    });
+  }
+  if (p === '/admin/api/catalog') {
+    const items = (await loadItems(u.searchParams.get('refresh') === '1')).filter(shown);
+    return send(res, 200, { items: items.map(i => ({ ...pubItem(i), base: i.base, rule: settings.profit.byService[i.key] || null })) });
+  }
+  // daftar kategori (game / aplikasi) beserta status tampil dan gambar
+  if (p === '/admin/api/categories' && m === 'GET') {
+    const items = await loadItems(u.searchParams.get('refresh') === '1'), map = new Map();
+    for (const i of items) {
+      const k = ck(i); if (!map.has(k)) map.set(k, { key: k, type: i.type, category: i.category, count: 0, auto: autoShow(i), show: shown(i), img: imgOf(i), override: typeof (settings.cats[k] || {}).show === 'boolean' });
+      map.get(k).count++;
+    }
+    return send(res, 200, { cats: [...map.values()].sort((a, b) => a.category.localeCompare(b.category, 'id')) });
+  }
+  if (p === '/admin/api/categories' && m === 'PUT') {
+    const b = await readBody(req), k = String(b.key || '');
+    if (!k.includes('|')) return send(res, 422, { error: 'Kategori tidak valid.' });
+    const c = settings.cats[k] || (settings.cats[k] = {});
+    if (typeof b.show === 'boolean') c.show = b.show; else delete c.show; // null = kembali ke otomatis
+    if (!c.show && c.show !== false && !c.img) delete settings.cats[k];
+    saveSettings(); return send(res, 200, { ok: true });
+  }
+  // upload gambar: body = file mentah (png, jpg, webp), maksimal 2 MB, disimpan di public/uploads
+  if (p === '/admin/api/upload' && m === 'POST') {
+    const k = String(u.searchParams.get('key') || '');
+    if (!k.includes('|')) return send(res, 422, { error: 'Kategori tidak valid.' });
+    let buf; try { buf = await readRaw(req, 2 * 1024 * 1024); } catch (e) { return send(res, 413, { error: e.message }); }
+    const ext = imgExt(buf);
+    if (!ext) return send(res, 415, { error: 'Format harus PNG, JPG, atau WebP.' });
+    const name = crypto.randomBytes(8).toString('hex') + ext;
+    fs.writeFileSync(path.join(UP, name), buf);
+    const c = settings.cats[k] || (settings.cats[k] = {});
+    dropImg(c.img); c.img = '/uploads/' + name; saveSettings();
+    return send(res, 200, { img: c.img });
+  }
+  if (p === '/admin/api/image' && m === 'DELETE') {
+    const k = String(u.searchParams.get('key') || ''), c = settings.cats[k];
+    if (c) { dropImg(c.img); delete c.img; if (typeof c.show !== 'boolean') delete settings.cats[k]; saveSettings(); }
+    return send(res, 200, { ok: true });
+  }
+  // IP keluar server (yang dilihat LANZ) dan tes koneksi ke provider, untuk daftar whitelist IP
+  if (p === '/admin/api/ip' && m === 'GET') {
+    const getIp = async url => { try { const r = await fetch(url, { signal: AbortSignal.timeout(6000) }); return (await r.text()).trim().slice(0, 60) || null; } catch { return null; } };
+    const [v4, v6, bal] = await Promise.all([getIp('https://api.ipify.org'), getIp('https://api6.ipify.org'), lanz('GET', '/balance').catch(e => ({ status: 0, json: { success: false, message: e.message } }))]);
+    return send(res, 200, { v4, v6, vercel: !!process.env.VERCEL, region: process.env.VERCEL_REGION || null,
+      lanz: { ok: !!bal.json.success, status: bal.status, message: bal.json.success ? 'Terhubung ke LANZ.' : (bal.json.message || 'Gagal terhubung') } });
+  }
+  if (p === '/admin/api/settings' && m === 'GET') return send(res, 200, settings);
+  if (p === '/admin/api/settings' && m === 'PUT') {
+    const b = await readBody(req);
+    if (typeof b.storeName === 'string') settings.storeName = b.storeName.slice(0, 60) || settings.storeName;
+    if (typeof b.whatsapp === 'string') settings.whatsapp = normWa(b.whatsapp);
+    if (['buyer', 'store'].includes(b.feeMode)) settings.feeMode = b.feeMode;
+    if ([1, 100, 500, 1000].includes(+b.rounding)) settings.rounding = +b.rounding;
+    if (b.profit) {
+      const d = cleanRule(b.profit.default); if (d) settings.profit.default = d;
+      if (b.profit.byType) for (const t of ['game_topup', 'premium_app']) {
+        if (!(t in b.profit.byType)) continue;
+        const r = cleanRule(b.profit.byType[t]); if (r) settings.profit.byType[t] = r; else delete settings.profit.byType[t];
+      }
+      if (b.profit.byService) for (const [k, v] of Object.entries(b.profit.byService)) {
+        const r = cleanRule(v); if (r) settings.profit.byService[k] = r; else delete settings.profit.byService[k];
+      }
+    }
+    saveSettings(); return send(res, 200, settings);
+  }
+  if (p === '/admin/api/orders') return send(res, 200, { orders: orders.map(adminOrder) });
+
+  const mo = p.match(/^\/admin\/api\/orders\/([A-Z0-9-]+)\/(approve|reject|sync)$/i);
+  if (mo && m === 'POST') {
+    const o = orders.find(x => x.code === mo[1].toUpperCase());
+    if (!o) return send(res, 404, { error: 'Pesanan tidak ditemukan' });
+    if (mo[2] === 'sync') { o.synced = 0; await syncOrder(o); return send(res, 200, { order: adminOrder(o) }); }
+    if (mo[2] === 'reject') {
+      if (o.status !== 'waiting_payment') return send(res, 409, { error: 'Hanya pesanan yang belum dibayar yang bisa ditolak.' });
+      o.status = 'rejected'; saveOrders(); qris('cancel-deposit', { kode_deposit: o.code }).catch(() => {});
+      return send(res, 200, { order: adminOrder(o) });
+    }
+    if (o.status === 'waiting_payment') { o.status = 'paid'; o.paid_at = new Date().toISOString(); o.manual = true; saveOrders(); }
+    if (o.status !== 'paid') return send(res, 409, { error: 'Pesanan ini sudah diproses.' });
+    const r = await fulfill(o);
+    return r.ok ? send(res, 200, { order: adminOrder(o) }) : send(res, r.status === 402 ? 402 : 400, { error: r.error });
+  }
+  return send(res, 404, { error: 'Tidak ditemukan' });
+}
+
+// ---------- static ----------
+const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon' };
+function serve(res, p) {
+  if (p === '/') p = '/index.html'; else if (p === '/admin') p = '/admin.html';
+  const f = path.normalize(path.join(PUB, p));
+  if (!f.startsWith(PUB) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end('Not found'); }
+  res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'X-Content-Type-Options': 'nosniff', ...(p.startsWith('/uploads/') ? { 'Cache-Control': 'public, max-age=31536000, immutable' } : {}) });
+  fs.createReadStream(f).pipe(res);
+}
+
+http.createServer(async (req, res) => {
+  try {
+    const u = new URL(req.url, 'http://x'), p = decodeURIComponent(u.pathname), m = req.method;
+    if (p.startsWith('/api/')) return await pub(req, res, u, p, m);
+    if (p.startsWith('/admin/api/')) return await adm(req, res, u, p, m);
+    return serve(res, p);
+  } catch (e) { console.error(e); if (!res.headersSent) send(res, 500, { error: 'Terjadi kesalahan di server.' }); }
+}).listen(PORT, () => console.log(`NEXORA berjalan di http://localhost:${PORT}  |  Admin: http://localhost:${PORT}/admin`));

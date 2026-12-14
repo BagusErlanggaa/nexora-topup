@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Admin NEXORA</title>
+<style>
+:root{--bg:#F2F2F7;--card:#fff;--ink:#0A0A0A;--on:#fff;--mute:#5C5C61;--fill:#E8E8ED;--line:rgba(60,60,67,.18);--good:#1A7F37;--bad:#C0261C;--warn:#8A5A00;--gs:#E3F5E8;--bs:#FDE8E6;--ws:#FFF1D6;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#000;--card:#1C1C1E;--ink:#fff;--on:#000;--mute:#9A9AA1;--fill:#2C2C2E;--line:rgba(235,235,245,.18);--good:#4CD964;--bad:#FF6B63;--warn:#FFC24D;--gs:#10301A;--bs:#3A1614;--ws:#3A2C0A}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 15px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif}
+[hidden]{display:none!important}
+button,input,select{font:inherit;color:inherit}
+button,select,label[for],a{cursor:pointer}
+button:disabled{cursor:not-allowed;opacity:.45}
+:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+h2,h3{margin:0 0 4px;letter-spacing:-.02em}
+label{display:block;margin:12px 0 5px;font-size:13px;font-weight:600}
+input:not([type=checkbox]),select{width:100%;height:40px;padding:0 10px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+input[type=checkbox]{width:20px;height:20px;accent-color:var(--ink)}
+.wrap{max-width:1040px;margin:0 auto;padding:0 18px}
+.bar{background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.bar .wrap{display:flex;align-items:center;gap:12px;padding-top:10px;padding-bottom:10px;flex-wrap:wrap}
+.tabs{display:flex;gap:4px;flex:1;overflow-x:auto}
+.tabs button{border:0;background:none;padding:9px 14px;border-radius:10px;font-weight:700;color:var(--mute);white-space:nowrap;min-height:40px}
+.tabs button[aria-selected=true]{background:var(--ink);color:var(--on)}
+.pg{padding-top:22px;padding-bottom:60px}
+.btn{display:inline-flex;align-items:center;justify-content:center;height:42px;padding:0 16px;border:0;border-radius:11px;background:var(--ink);color:var(--on);font-weight:700;text-decoration:none;transition:transform .2s,opacity .2s}
+.btn:active{transform:scale(.97)}
+.btn.sm{height:34px;padding:0 12px;font-size:13px}
+.btn.ghost{background:var(--fill);color:var(--ink)}
+.btn.good{background:var(--gs);color:var(--good)}.btn.bad{background:var(--bs);color:var(--bad)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+.stat,.panel{background:var(--card);border-radius:16px;padding:16px}
+.panel{margin-bottom:16px;padding:18px}
+.stat small{color:var(--mute);display:block}.stat b{font-size:24px;font-weight:800}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.rule{display:grid;grid-template-columns:150px 1fr 1fr;gap:10px;align-items:end;margin-top:6px}
+.tw{overflow-x:auto;border-radius:14px;background:var(--card)}
+table{border-collapse:collapse;width:100%;min-width:720px}
+th,td{text-align:left;padding:10px 12px;border-top:1px solid var(--line);vertical-align:middle}
+th{font-size:12.5px;color:var(--mute);border-top:0}
+td.n,th.n{text-align:right;white-space:nowrap}
+td input,td select{height:34px}
+.tools{display:flex;gap:10px;margin-bottom:12px;flex-wrap:wrap;align-items:center}.tools>*{flex:1;min-width:150px}
+.tools>.btn{flex:0 0 auto}
+.hint{color:var(--mute);font-size:13px}
+.err{padding:10px 12px;border-radius:10px;background:var(--bs);color:var(--bad);font-weight:600;margin-top:12px}
+.empty{padding:40px 12px;text-align:center;color:var(--mute)}
+.badge{display:inline-block;padding:3px 9px;border-radius:7px;font-size:12px;font-weight:700;background:var(--ws);color:var(--warn)}
+.badge.good{background:var(--gs);color:var(--good)}.badge.bad{background:var(--bs);color:var(--bad)}
+.login{max-width:360px;margin:12vh auto;padding:0 18px}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--on);padding:10px 18px;border-radius:12px;font-weight:600;z-index:9}
+.thumb{position:relative;display:grid;place-items:center;width:48px;height:48px;border-radius:24%;background:var(--ink);color:var(--on);font-weight:800;font-size:15px;overflow:hidden;flex:none}
+.thumb img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.cr{display:flex;align-items:center;gap:12px;padding:12px 14px;border-top:1px solid var(--line);flex-wrap:wrap}
+.cr:first-child{border-top:0}
+.cr .nm{flex:1;min-width:160px;overflow-wrap:anywhere}
+.cr .ac{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cr .sw{display:flex;align-items:center;gap:8px;margin:0;font-weight:600}
+@media(max-width:620px){.grid2,.rule{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="login" class="login" hidden>
+  <h2>Masuk admin</h2><p class="hint">Gunakan ADMIN_PASSWORD dari file .env.</p>
+  <label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password">
+  <div id="lErr"></div>
+  <button class="btn" id="lGo" style="width:100%;margin-top:16px">Masuk</button>
+</div>
+
+<div id="app" hidden>
+  <div class="bar"><div class="wrap">
+    <b id="sname">Admin</b>
+    <div class="tabs" role="tablist" id="tabs">
+      <button role="tab" data-t="sum" aria-selected="true">Ringkasan</button>
+      <button role="tab" data-t="ord">Pesanan</button>
+      <button role="tab" data-t="pro">Atur profit</button>
+      <button role="tab" data-t="kat">Game dan gambar</button>
+      <button role="tab" data-t="cat">Harga per layanan</button>
+      <button role="tab" data-t="ip">Cek IP</button>
+    </div>
+    <a class="btn ghost sm" href="/" target="_blank" rel="noopener">Lihat toko</a>
+    <button class="btn ghost sm" id="out">Keluar</button>
+  </div></div>
+  <main class="wrap pg" id="main"></main>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const rp = n => 'Rp' + Math.round(n).toLocaleString('id-ID');
+const TYPES = { game_topup: 'Game', premium_app: 'Aplikasi premium' };
+const ini = n => { const w = n.replace(/[^\p{L}\p{N} ]/gu, '').trim().split(/\s+/); return (w.length > 1 ? w[0][0] + w[1][0] : (w[0] || '?').slice(0, 2)).toUpperCase(); };
+let tab = 'sum', S = null, CAT = [], KAT = [], ORD = [], cq = '', ct = '', cOvr = false, kq = '', kt = '', kh = false;
+
+async function api(url, method = 'GET', body) {
+  const r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401 && !url.endsWith('login')) { showLogin(); throw new Error('Sesi habis, silakan masuk lagi.'); }
+  if (!r.ok) throw new Error(j.error || 'Terjadi kesalahan');
+  return j;
+}
+function toast(t) { const d = document.createElement('div'); d.className = 'toast'; d.setAttribute('role', 'status'); d.textContent = t; document.body.append(d); setTimeout(() => d.remove(), 2600); }
+function showLogin() { $('#app').hidden = true; $('#login').hidden = false; }
+$('#lGo').onclick = async () => {
+  try { await api('/admin/api/login', 'POST', { password: $('#pw').value }); start(); }
+  catch (e) { $('#lErr').innerHTML = `<div class="err" role="alert">${esc(e.message)}</div>`; }
+};
+$('#pw').addEventListener('keydown', e => e.key === 'Enter' && $('#lGo').click());
+$('#out').onclick = async () => { await api('/admin/api/logout', 'POST').catch(() => {}); showLogin(); };
+$('#tabs').onclick = e => { const b = e.target.closest('[data-t]'); if (!b) return; tab = b.dataset.t; [...$('#tabs').children].forEach(x => x.setAttribute('aria-selected', x === b)); view(); };
+
+async function start() {
+  try { S = await api('/admin/api/settings'); } catch { return showLogin(); }
+  $('#login').hidden = true; $('#app').hidden = false; $('#sname').textContent = S.storeName; view();
+}
+async function view() {
+  const m = $('#main'); m.innerHTML = '<div class="empty">Memuat...</div>';
+  try { await ({ sum: vSum, ord: vOrd, pro: vPro, kat: vKat, cat: vCat, ip: vIp })[tab](m); } catch (e) { m.innerHTML = `<div class="err" role="alert">${esc(e.message)}</div>`; }
+}
+
+// ----- ringkasan -----
+async function vSum(m) {
+  const s = await api('/admin/api/summary');
+  m.innerHTML = `<div class="stats">
+    <div class="stat"><small>Saldo LS</small><b>${s.balance ? esc(s.balance.saldo_format) : '-'}</b>${s.balanceError ? `<small style="color:var(--bad)">${esc(s.balanceError)}</small>` : ''}</div>
+    <div class="stat"><small>Menunggu pembayaran</small><b>${s.waiting}</b></div>
+    <div class="stat"><small>Sedang diproses</small><b>${s.processing}</b></div>
+    <div class="stat"><small>Selesai</small><b>${s.done}</b></div>
+    <div class="stat"><small>Omzet (pesanan terkirim)</small><b>${rp(s.revenue)}</b></div>
+    <div class="stat"><small>Untung</small><b style="color:var(--good)">${rp(s.profit)}</b></div></div>
+    <p class="hint" style="margin-top:14px">Pesanan dikirim otomatis ke LANZ setelah QRIS lunas, dan Saldo LS terpotong saat itu. Jaga Saldo LS tetap cukup.</p>`;
+}
+
+// ----- pesanan -----
+const pcls = o => ['rejected', 'expired'].includes(o.status) || o.provider_status === 'failed' ? 'bad' : o.label === 'Selesai' ? 'good' : 'warn';
+async function vOrd(m) {
+  ORD = (await api('/admin/api/orders')).orders;
+  if (!ORD.length) return m.innerHTML = '<div class="empty">Belum ada pesanan. Pesanan dari toko akan muncul di sini.</div>';
+  m.innerHTML = `<div class="tw"><table><thead><tr><th>Pesanan</th><th>Layanan</th><th>Target</th><th class="n">Total</th><th class="n">Untung</th><th>Status</th><th></th></tr></thead><tbody>${ORD.map(o => {
+    const prof = o.sell_total - (o.provider_cost ?? o.base_total) - (o.fee || 0);
+    return `<tr><td><b>${esc(o.code)}</b><br><small class="hint">${new Date(o.created).toLocaleString('id-ID')}</small><br><a href="https://wa.me/${esc(o.whatsapp)}" target="_blank" rel="noopener">${esc(o.customer || 'WA')} ${esc(o.whatsapp)}</a></td>
+    <td>${esc(o.name)}<br><small class="hint">${esc(o.category)}</small></td>
+    <td style="overflow-wrap:anywhere;max-width:200px">${esc(o.target)}${o.zone_id ? ' (' + esc(o.zone_id) + ')' : ''}</td>
+    <td class="n">${rp(o.sell_total)}<br><small class="hint">modal ${rp(o.provider_cost ?? o.base_total)}</small></td><td class="n">${rp(prof)}</td>
+    <td><span class="badge ${pcls(o)}">${esc(o.label)}</span>${o.provider_error ? `<br><small style="color:var(--bad)">${esc(o.provider_error)}</small>` : ''}${o.invoice_no ? `<br><small class="hint">${esc(o.invoice_no)}</small>` : ''}</td>
+    <td style="white-space:nowrap">${o.status === 'waiting_payment'
+      ? `<button class="btn good sm" data-a="approve" data-c="${o.code}">Tandai lunas dan kirim</button> <button class="btn bad sm" data-a="reject" data-c="${o.code}">Tolak</button>`
+      : o.status === 'paid' ? `<button class="btn good sm" data-a="approve" data-c="${o.code}">Kirim ulang</button>` : o.invoice_no && !['success', 'failed', 'completed'].includes(o.provider_status) ? `<button class="btn ghost sm" data-a="sync" data-c="${o.code}">Cek status</button>` : ''}</td></tr>`;
+  }).join('')}</tbody></table></div>`;
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-a]'); if (!b) return;
+  if (b.dataset.a === 'approve' && !confirm('Saldo LS akan terpotong. Lanjutkan?')) return;
+  b.disabled = true;
+  try { await api(`/admin/api/orders/${b.dataset.c}/${b.dataset.a}`, 'POST'); toast('Berhasil'); } catch (er) { toast(er.message); }
+  view();
+});
+
+// ----- atur profit -----
+const ruleRow = (id, label, r, allowInherit) => `<div class="rule" data-rule="${id}"><div><b>${label}</b></div>
+  <div><label>Jenis</label><select data-f="mode">${allowInherit ? `<option value="" ${!r ? 'selected' : ''}>Ikuti default</option>` : ''}
+  <option value="percent" ${r?.mode === 'percent' ? 'selected' : ''}>Persen (%)</option><option value="flat" ${r?.mode === 'flat' ? 'selected' : ''}>Nominal (Rp)</option></select></div>
+  <div><label>Nilai</label><input data-f="value" type="number" min="0" step="any" value="${r ? r.value : ''}"></div></div>`;
+async function vPro(m) {
+  S = await api('/admin/api/settings'); const p = S.profit;
+  m.innerHTML = `<div class="panel"><h3>Profit</h3><p class="hint">Harga jual = harga modal + profit. Aturan paling spesifik yang dipakai: per layanan (tab Harga per layanan), lalu per jenis, lalu default.</p>
+    ${ruleRow('default', 'Default semua layanan', p.default, false)}
+    ${Object.entries(TYPES).map(([t, n]) => ruleRow(t, n, p.byType[t], true)).join('')}
+    <label for="rnd">Pembulatan harga ke atas</label>
+    <select id="rnd" style="max-width:240px">${[1, 100, 500, 1000].map(v => `<option value="${v}" ${S.rounding === v ? 'selected' : ''}>${v === 1 ? 'Tanpa pembulatan' : 'Kelipatan Rp' + v.toLocaleString('id-ID')}</option>`).join('')}</select></div>
+    <div class="panel"><h3>Info toko</h3>
+    <div class="grid2"><div><label for="sn">Nama toko</label><input id="sn" value="${esc(S.storeName)}"></div>
+    <div><label for="swa">WhatsApp toko (untuk bantuan pelanggan)</label><input id="swa" inputmode="tel" value="${esc(S.whatsapp)}" placeholder="08xxxxxxxxxx"></div></div>
+    <label for="spi">Biaya QRIS (Rp150 + 1%) ditanggung</label><select id="spi"><option value="store" ${S.feeMode === 'store' ? 'selected' : ''}>Toko (pelanggan bayar sesuai harga jual)</option><option value="buyer" ${S.feeMode === 'buyer' ? 'selected' : ''}>Pelanggan (ditambahkan ke total bayar)</option></select><p class="hint">Jika ditanggung toko, estimasi biayanya dikurangkan dari untung di tab Pesanan.</p></div>
+    <button class="btn" id="savePro">Simpan pengaturan</button>`;
+  $('#savePro').onclick = async () => {
+    const rule = id => { const el = document.querySelector(`[data-rule="${id}"]`), mode = el.querySelector('[data-f=mode]').value, v = el.querySelector('[data-f=value]').value; return mode && v !== '' ? { mode, value: +v } : null; };
+    try {
+      S = await api('/admin/api/settings', 'PUT', { storeName: $('#sn').value, whatsapp: $('#swa').value, feeMode: $('#spi').value, rounding: +$('#rnd').value,
+        profit: { default: rule('default'), byType: Object.fromEntries(Object.keys(TYPES).map(t => [t, rule(t)])) } });
+      $('#sname').textContent = S.storeName; toast('Pengaturan tersimpan');
+    } catch (e) { toast(e.message); }
+  };
+}
+
+// ----- game dan gambar -----
+async function vKat(m, refresh) {
+  KAT = (await api('/admin/api/categories' + (refresh ? '?refresh=1' : ''))).cats;
+  m.innerHTML = `<p class="hint" style="margin:0 0 12px">Toko hanya menampilkan game pilihan (daftar ada di server.js) dan aplikasi premium. Selain itu disembunyikan otomatis. Untuk memunculkan game lain, centang Tampil. Gambar PNG, JPG, atau WebP, maksimal 2 MB, kotak 1:1 paling pas.</p>
+    <div class="tools"><input id="ks" type="search" placeholder="Cari game atau aplikasi" aria-label="Cari" value="${esc(kq)}">
+    <select id="kt" aria-label="Jenis"><option value="">Semua jenis</option>${Object.entries(TYPES).map(([k, v]) => `<option value="${k}" ${kt === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+    <label class="sw" style="margin:0"><input type="checkbox" id="kh" ${kh ? 'checked' : ''}> Hanya yang disembunyikan</label>
+    <button class="btn ghost" id="kr">Muat ulang dari provider</button></div><div id="ktab"></div>`;
+  $('#ks').oninput = e => { kq = e.target.value; drawKat(); }; $('#kt').onchange = e => { kt = e.target.value; drawKat(); };
+  $('#kh').onchange = e => { kh = e.target.checked; drawKat(); }; $('#kr').onclick = () => vKat(m, true);
+  drawKat();
+}
+function drawKat() {
+  const s = kq.toLowerCase(), rows = KAT.filter(c => (!kt || c.type === kt) && (!kh || !c.show) && (!s || c.category.toLowerCase().includes(s)));
+  const shownN = KAT.filter(c => c.show).length;
+  $('#ktab').innerHTML = rows.length ? `<p class="hint">${shownN} dari ${KAT.length} kategori tampil di toko.</p><div class="tw">${rows.slice(0, 150).map(c => `<div class="cr" data-k="${esc(c.key)}">
+    <span class="thumb" aria-hidden="true">${esc(ini(c.category))}${c.img ? `<img src="${esc(c.img)}" alt="" width="48" height="48" onerror="this.remove()">` : ''}</span>
+    <div class="nm"><b>${esc(c.category)}</b><br><small class="hint">${TYPES[c.type]}, ${c.count} pilihan${c.override ? ', diatur manual' : c.show ? '' : ', tidak ada di daftar game'}</small></div>
+    <div class="ac"><label class="sw"><input type="checkbox" data-show ${c.show ? 'checked' : ''}> Tampil</label>
+    <button class="btn ghost sm" data-up>${c.img ? 'Ganti gambar' : 'Unggah gambar'}</button>${c.img ? '<button class="btn ghost sm" data-del>Hapus gambar</button>' : ''}${c.override ? '<button class="btn ghost sm" data-auto>Otomatis</button>' : ''}</div></div>`).join('')}</div>
+    ${rows.length > 150 ? `<p class="hint">Menampilkan 150 dari ${rows.length}. Persempit dengan pencarian.</p>` : ''}` : '<div class="empty">Tidak ada kategori yang cocok.</div>';
+}
+document.addEventListener('click', async e => {
+  const r = e.target.closest('.cr'); if (!r) return; const key = r.dataset.k, t = e.target;
+  try {
+    if (t.matches('[data-show]')) { await api('/admin/api/categories', 'PUT', { key, show: t.checked }); toast(t.checked ? 'Tampil di toko' : 'Disembunyikan dari toko'); vKat($('#main')); }
+    else if (t.matches('[data-auto]')) { await api('/admin/api/categories', 'PUT', { key, show: null }); toast('Kembali ke otomatis'); vKat($('#main')); }
+    else if (t.matches('[data-del]')) { await api('/admin/api/image?key=' + encodeURIComponent(key), 'DELETE'); toast('Gambar dihapus'); vKat($('#main')); }
+    else if (t.matches('[data-up]')) {
+      const f = document.createElement('input'); f.type = 'file'; f.accept = 'image/png,image/jpeg,image/webp';
+      f.onchange = async () => {
+        const file = f.files[0]; if (!file) return;
+        if (file.size > 2 * 1024 * 1024) return toast('Ukuran gambar maksimal 2 MB.');
+        t.disabled = true; t.textContent = 'Mengunggah';
+        try {
+          const res = await fetch('/admin/api/upload?key=' + encodeURIComponent(key), { method: 'POST', headers: { 'Content-Type': file.type }, body: file });
+          const j = await res.json().catch(() => ({}));
+          if (res.status === 401) { showLogin(); return; }
+          if (!res.ok) throw new Error(j.error || 'Gagal mengunggah');
+          toast('Gambar tersimpan');
+        } catch (er) { toast(er.message); }
+        vKat($('#main'));
+      };
+      f.click();
+    }
+  } catch (er) { toast(er.message); vKat($('#main')); }
+});
+
+// ----- cek IP whitelist -----
+async function vIp(m) {
+  const r = await api('/admin/api/ip'), ips = [r.v4, r.v6].filter(Boolean);
+  m.innerHTML = `<div class="panel"><h3>IP yang dilihat LANZ</h3>
+    <p class="hint">Daftarkan IP ini di pengaturan whitelist API LANZ. Ini alamat server toko saat menghubungi provider.</p>
+    ${ips.length ? ips.map(ip => `<div class="cr" style="padding-left:0"><div class="nm"><b style="font-size:18px">${esc(ip)}</b><br><small class="hint">${ip.includes(':') ? 'IPv6' : 'IPv4'}</small></div><button class="btn ghost sm" data-copy="${esc(ip)}">Salin</button></div>`).join('') : '<div class="err" role="alert">IP belum bisa dideteksi. Server tidak bisa menjangkau layanan pengecek IP.</div>'}
+    <p style="margin:14px 0 6px"><span class="badge ${r.lanz.ok ? 'good' : 'bad'}">${r.lanz.ok ? 'LANZ terhubung' : 'LANZ menolak'}</span> <small class="hint">${esc(r.lanz.message)}${r.lanz.status ? ' (HTTP ' + r.lanz.status + ')' : ''}</small></p>
+    <button class="btn" id="ipAgain" style="margin-top:10px">Cek lagi</button></div>
+    ${r.vercel ? `<div class="panel"><h3>Server ini berjalan di Vercel${r.region ? ' (' + esc(r.region) + ')' : ''}</h3><p class="hint">IP keluar Vercel berubah-ubah, jadi IP di atas bisa berbeda saat dicek lagi dan whitelist akan gagal sewaktu-waktu. Agar tetap, aktifkan Static IPs di Vercel (paket berbayar) lalu daftarkan IP yang diberikan Vercel. Penyimpanan JSON dan folder uploads juga tidak permanen di Vercel.</p></div>` : `<p class="hint">Jika nanti dipindah ke Vercel, IP keluar tidak tetap. Cek lagi di tab ini setelah dipindah.</p>`}`;
+  $('#ipAgain').onclick = () => view();
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-copy]'); if (!b) return;
+  try { await navigator.clipboard.writeText(b.dataset.copy); toast('IP disalin'); } catch { toast('Salin manual: ' + b.dataset.copy); }
+});
+
+// ----- harga per layanan -----
+async function vCat(m, refresh) {
+  CAT = (await api('/admin/api/catalog' + (refresh ? '?refresh=1' : ''))).items;
+  m.innerHTML = `<div class="tools"><input id="cs" type="search" placeholder="Cari layanan" value="${esc(cq)}" aria-label="Cari layanan">
+    <select id="ct" aria-label="Jenis"><option value="">Semua jenis</option>${Object.entries(TYPES).map(([k, v]) => `<option value="${k}" ${ct === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+    <label class="sw" style="margin:0"><input type="checkbox" id="co" ${cOvr ? 'checked' : ''}> Hanya yang punya aturan khusus</label>
+    <button class="btn ghost" id="cr">Muat ulang dari provider</button></div><div id="ctab"></div>`;
+  $('#cs').oninput = e => { cq = e.target.value; drawCat(); }; $('#ct').onchange = e => { ct = e.target.value; drawCat(); };
+  $('#co').onchange = e => { cOvr = e.target.checked; drawCat(); }; $('#cr').onclick = () => vCat(m, true);
+  drawCat();
+}
+function drawCat() {
+  const s = cq.toLowerCase(), rows = CAT.filter(i => (!ct || i.type === ct) && (!cOvr || i.rule) && (!s || (i.name + i.category).toLowerCase().includes(s)));
+  $('#ctab').innerHTML = rows.length ? `<div class="tw"><table><thead><tr><th>Layanan</th><th class="n">Modal</th><th>Aturan khusus</th><th class="n">Harga jual</th><th class="n">Untung</th></tr></thead><tbody>${rows.slice(0, 100).map(i => `<tr data-k="${esc(i.key)}">
+    <td><small class="hint">${esc(i.category)}</small><br>${esc(i.name)}</td><td class="n">${rp(i.base)}</td>
+    <td style="white-space:nowrap"><select data-f="mode" style="width:112px" aria-label="Jenis aturan"><option value="">Default</option><option value="percent" ${i.rule?.mode === 'percent' ? 'selected' : ''}>Persen</option><option value="flat" ${i.rule?.mode === 'flat' ? 'selected' : ''}>Nominal</option></select>
+    <input data-f="value" type="number" min="0" step="any" style="width:90px" value="${i.rule ? i.rule.value : ''}" aria-label="Nilai"> <button class="btn sm" data-save="${esc(i.key)}">Simpan</button></td>
+    <td class="n"><b>${rp(i.price)}</b></td><td class="n" style="color:var(--good)">${rp(i.price - i.base)}</td></tr>`).join('')}</tbody></table></div>
+    ${rows.length > 100 ? `<p class="hint">Menampilkan 100 dari ${rows.length}. Persempit dengan pencarian.</p>` : ''}` : '<div class="empty">Tidak ada layanan yang cocok.</div>';
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-save]'); if (!b) return;
+  const tr = b.closest('tr'), mode = tr.querySelector('[data-f=mode]').value, v = tr.querySelector('[data-f=value]').value;
+  try {
+    await api('/admin/api/settings', 'PUT', { profit: { byService: { [b.dataset.save]: mode && v !== '' ? { mode, value: +v } : null } } });
+    toast(mode && v !== '' ? 'Aturan tersimpan' : 'Aturan khusus dihapus'); vCat($('#main'));
+  } catch (er) { toast(er.message); }
+});
+start();
+</script>
+</body>
+</html>
