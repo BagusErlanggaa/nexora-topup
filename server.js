@@ -621,7 +621,7 @@ function ensureInit() {
 async function handler(req, res) {
   try {
     await ensureInit();
-    const u = new URL(req.url, 'http://x'), p = decodeURIComponent(u.pathname), m = req.method;
+    const u = new URL(req.url, 'http://x'), p = decodeURIComponent(u.searchParams.get('__p') || u.pathname), m = req.method;
     if (p.startsWith('/api/')) return await pub(req, res, u, p, m);
     if (p.startsWith('/admin/api/')) return await adm(req, res, u, p, m);
     if (p.startsWith('/images/') && m === 'GET') return await serveImg(res, p.slice('/images/'.length));

@@ -1,9 +1,9 @@
 {
   "version": 2,
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api/index.js" },
-    { "source": "/admin/api/(.*)", "destination": "/api/index.js" },
-    { "source": "/images/(.*)", "destination": "/api/index.js" },
+    { "source": "/api/(.*)", "destination": "/api/index.js?__p=/api/$1" },
+    { "source": "/admin/api/(.*)", "destination": "/api/index.js?__p=/admin/api/$1" },
+    { "source": "/images/(.*)", "destination": "/api/index.js?__p=/images/$1" },
     { "source": "/admin", "destination": "/admin.html" }
   ]
 }
