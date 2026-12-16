@@ -65,7 +65,7 @@ td input,td select{height:34px}
 </head>
 <body>
 <div id="login" class="login" hidden>
-  <h2>Masuk admin</h2><p class="hint">Gunakan ADMIN_PASSWORD dari file .env.</p>
+  <h2>Masuk admin</h2><p class="hint">Masukkan password admin toko.</p>
   <label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password">
   <div id="lErr"></div>
   <button class="btn" id="lGo" style="width:100%;margin-top:16px">Masuk</button>
@@ -82,6 +82,7 @@ td input,td select{height:34px}
       <button role="tab" data-t="cat">Harga per layanan</button>
       <button role="tab" data-t="ip">Cek IP</button>
     </div>
+    <button class="btn ghost sm" id="syncBtn">Sync layanan</button>
     <a class="btn ghost sm" href="/" target="_blank" rel="noopener">Lihat toko</a>
     <button class="btn ghost sm" id="out">Keluar</button>
   </div></div>
@@ -111,6 +112,15 @@ $('#lGo').onclick = async () => {
 };
 $('#pw').addEventListener('keydown', e => e.key === 'Enter' && $('#lGo').click());
 $('#out').onclick = async () => { await api('/admin/api/logout', 'POST').catch(() => {}); showLogin(); };
+$('#syncBtn').onclick = async () => {
+  const b = $('#syncBtn'); b.disabled = true; b.textContent = 'Menyinkronkan...';
+  try {
+    const r = await api('/admin/api/services/sync', 'POST');
+    toast(`Sync selesai: ${r.count} layanan tersimpan ke database`);
+    view();
+  } catch (e) { toast(e.message); }
+  finally { b.disabled = false; b.textContent = 'Sync layanan'; }
+};
 $('#tabs').onclick = e => { const b = e.target.closest('[data-t]'); if (!b) return; tab = b.dataset.t; [...$('#tabs').children].forEach(x => x.setAttribute('aria-selected', x === b)); view(); };
 
 async function start() {
@@ -131,8 +141,9 @@ async function vSum(m) {
     <div class="stat"><small>Sedang diproses</small><b>${s.processing}</b></div>
     <div class="stat"><small>Selesai</small><b>${s.done}</b></div>
     <div class="stat"><small>Omzet (pesanan terkirim)</small><b>${rp(s.revenue)}</b></div>
-    <div class="stat"><small>Untung</small><b style="color:var(--good)">${rp(s.profit)}</b></div></div>
-    <p class="hint" style="margin-top:14px">Pesanan dikirim otomatis ke LANZ setelah QRIS lunas, dan Saldo LS terpotong saat itu. Jaga Saldo LS tetap cukup.</p>`;
+    <div class="stat"><small>Untung</small><b style="color:var(--good)">${rp(s.profit)}</b></div>
+    <div class="stat"><small>Layanan di database</small><b>${s.servicesCount ?? 0}</b><small class="hint">${s.lastServicesSync ? 'Sync: ' + new Date(s.lastServicesSync).toLocaleString('id-ID') : 'Belum pernah sync'}</small></div></div>
+    <p class="hint" style="margin-top:14px">Layanan diambil dari database dan di-auto-update setiap 2x24 jam (48 jam), atau klik <b>Sync layanan</b> di atas kapan saja. Pesanan dikirim otomatis ke LANZ setelah QRIS lunas.</p>`;
 }
 
 // ----- pesanan -----
@@ -172,17 +183,54 @@ async function vPro(m) {
     ${Object.entries(TYPES).map(([t, n]) => ruleRow(t, n, p.byType[t], true)).join('')}
     <label for="rnd">Pembulatan harga ke atas</label>
     <select id="rnd" style="max-width:240px">${[1, 100, 500, 1000].map(v => `<option value="${v}" ${S.rounding === v ? 'selected' : ''}>${v === 1 ? 'Tanpa pembulatan' : 'Kelipatan Rp' + v.toLocaleString('id-ID')}</option>`).join('')}</select></div>
-    <div class="panel"><h3>Info toko</h3>
+    <div class="panel"><h3>Info toko &amp; logo</h3>
     <div class="grid2"><div><label for="sn">Nama toko</label><input id="sn" value="${esc(S.storeName)}"></div>
     <div><label for="swa">WhatsApp toko (untuk bantuan pelanggan)</label><input id="swa" inputmode="tel" value="${esc(S.whatsapp)}" placeholder="08xxxxxxxxxx"></div></div>
+    <label>Logo toko (PNG, JPG, WebP, maks 2 MB)</label>
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:4px">
+      ${S.logo ? `<img src="${esc(S.logo)}" alt="Logo" style="height:48px;max-width:160px;object-fit:contain;border-radius:8px;background:var(--fill);padding:4px">` : '<span class="hint">Belum ada logo di database (pakai fallback teks/logo.png).</span>'}
+      <button type="button" class="btn ghost sm" id="upLogo">${S.logo ? 'Ganti logo' : 'Unggah logo'}</button>
+      ${S.logo ? '<button type="button" class="btn ghost sm" id="delLogo">Hapus logo</button>' : ''}
+    </div>
     <label for="spi">Biaya QRIS (Rp150 + 1%) ditanggung</label><select id="spi"><option value="store" ${S.feeMode === 'store' ? 'selected' : ''}>Toko (pelanggan bayar sesuai harga jual)</option><option value="buyer" ${S.feeMode === 'buyer' ? 'selected' : ''}>Pelanggan (ditambahkan ke total bayar)</option></select><p class="hint">Jika ditanggung toko, estimasi biayanya dikurangkan dari untung di tab Pesanan.</p></div>
+    <div class="panel"><h3>Integrasi API &amp; Keamanan (Database)</h3><p class="hint">Konfigurasi provider LANZ, gateway QRIS, dan password admin disimpan di Supabase.</p>
+    <div class="grid2"><div><label for="apiId">LANZ API ID</label><input id="apiId" value="${esc(S.apiId || '')}"></div>
+    <div><label for="apiKey">LANZ API Key</label><input id="apiKey" value="${esc(S.apiKey || '')}"></div></div>
+    <label for="baseUrl">LANZ Base URL</label><input id="baseUrl" value="${esc(S.baseUrl || '')}">
+    <div class="grid2"><div><label for="qrisKey">QRIS API Key</label><input id="qrisKey" value="${esc(S.qrisApiKey || '')}"></div>
+    <div><label for="qrisUrl">QRIS URL</label><input id="qrisUrl" value="${esc(S.qrisUrl || '')}"></div></div>
+    <label for="admPw">Password admin baru</label><input id="admPw" type="password" autocomplete="new-password" placeholder="${S.hasAdminPassword ? 'Kosongkan jika tidak ingin mengubah' : 'Atur password admin'}"></div>
     <button class="btn" id="savePro">Simpan pengaturan</button>`;
+  $('#upLogo').onclick = () => {
+    const f = document.createElement('input'); f.type = 'file'; f.accept = 'image/png,image/jpeg,image/webp';
+    f.onchange = async () => {
+      const file = f.files[0]; if (!file) return;
+      if (file.size > 2 * 1024 * 1024) return toast('Ukuran gambar maksimal 2 MB.');
+      try {
+        const res = await fetch('/admin/api/upload?key=store:logo', { method: 'POST', headers: { 'Content-Type': file.type }, body: file });
+        const j = await res.json().catch(() => ({}));
+        if (res.status === 401) { showLogin(); return; }
+        if (!res.ok) throw new Error(j.error || 'Gagal mengunggah logo');
+        toast('Logo tersimpan di database'); view();
+      } catch (er) { toast(er.message); }
+    };
+    f.click();
+  };
+  if ($('#delLogo')) $('#delLogo').onclick = async () => {
+    try { await api('/admin/api/image?key=store:logo', 'DELETE'); toast('Logo dihapus'); view(); } catch (er) { toast(er.message); }
+  };
   $('#savePro').onclick = async () => {
     const rule = id => { const el = document.querySelector(`[data-rule="${id}"]`), mode = el.querySelector('[data-f=mode]').value, v = el.querySelector('[data-f=value]').value; return mode && v !== '' ? { mode, value: +v } : null; };
     try {
-      S = await api('/admin/api/settings', 'PUT', { storeName: $('#sn').value, whatsapp: $('#swa').value, feeMode: $('#spi').value, rounding: +$('#rnd').value,
-        profit: { default: rule('default'), byType: Object.fromEntries(Object.keys(TYPES).map(t => [t, rule(t)])) } });
-      $('#sname').textContent = S.storeName; toast('Pengaturan tersimpan');
+      const payload = {
+        storeName: $('#sn').value, whatsapp: $('#swa').value, feeMode: $('#spi').value, rounding: +$('#rnd').value,
+        apiId: $('#apiId').value, apiKey: $('#apiKey').value, baseUrl: $('#baseUrl').value,
+        qrisApiKey: $('#qrisKey').value, qrisUrl: $('#qrisUrl').value,
+        profit: { default: rule('default'), byType: Object.fromEntries(Object.keys(TYPES).map(t => [t, rule(t)])) },
+      };
+      if ($('#admPw').value.trim()) payload.adminPassword = $('#admPw').value.trim();
+      S = await api('/admin/api/settings', 'PUT', payload);
+      $('#sname').textContent = S.storeName; $('#admPw').value = ''; toast('Pengaturan tersimpan di database');
     } catch (e) { toast(e.message); }
   };
 }
@@ -194,7 +242,7 @@ async function vKat(m, refresh) {
     <div class="tools"><input id="ks" type="search" placeholder="Cari game atau aplikasi" aria-label="Cari" value="${esc(kq)}">
     <select id="kt" aria-label="Jenis"><option value="">Semua jenis</option>${Object.entries(TYPES).map(([k, v]) => `<option value="${k}" ${kt === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
     <label class="sw" style="margin:0"><input type="checkbox" id="kh" ${kh ? 'checked' : ''}> Hanya yang disembunyikan</label>
-    <button class="btn ghost" id="kr">Muat ulang dari provider</button></div><div id="ktab"></div>`;
+    <button class="btn ghost" id="kr">Sync dari provider</button></div><div id="ktab"></div>`;
   $('#ks').oninput = e => { kq = e.target.value; drawKat(); }; $('#kt').onchange = e => { kt = e.target.value; drawKat(); };
   $('#kh').onchange = e => { kh = e.target.checked; drawKat(); }; $('#kr').onclick = () => vKat(m, true);
   drawKat();
@@ -257,7 +305,7 @@ async function vCat(m, refresh) {
   m.innerHTML = `<div class="tools"><input id="cs" type="search" placeholder="Cari layanan" value="${esc(cq)}" aria-label="Cari layanan">
     <select id="ct" aria-label="Jenis"><option value="">Semua jenis</option>${Object.entries(TYPES).map(([k, v]) => `<option value="${k}" ${ct === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
     <label class="sw" style="margin:0"><input type="checkbox" id="co" ${cOvr ? 'checked' : ''}> Hanya yang punya aturan khusus</label>
-    <button class="btn ghost" id="cr">Muat ulang dari provider</button></div><div id="ctab"></div>`;
+    <button class="btn ghost" id="cr">Sync dari provider</button></div><div id="ctab"></div>`;
   $('#cs').oninput = e => { cq = e.target.value; drawCat(); }; $('#ct').onchange = e => { ct = e.target.value; drawCat(); };
   $('#co').onchange = e => { cOvr = e.target.checked; drawCat(); }; $('#cr').onclick = () => vCat(m, true);
   drawCat();

@@ -61,7 +61,13 @@ $('#tabbar').innerHTML = TABS.map(([k, l, ic]) => `<button class="tab" data-tab=
 const skeleton = () => `<div class="sk" style="height:150px;margin:8px 0 16px"></div><div class="sk" style="height:46px"></div><div class="skg">${'<div class="sk"></div>'.repeat(8)}</div>`;
 async function load() {
   $('#view').innerHTML = skeleton();
-  try { D = await api('/api/public'); go(view); }
+  try {
+    D = await api('/api/public');
+    if (D.store?.name) document.title = `${D.store.name} | Top up game dan aplikasi premium`;
+    const wm = $('.wm'), sn = D.store?.name || 'NEXORA';
+    if (wm) wm.innerHTML = `<img class="logo" src="${esc(D.store?.logo || '/logo.png')}" alt="${esc(sn)}" height="76" onerror="this.replaceWith(document.createTextNode(${JSON.stringify(sn)}))">`;
+    go(view);
+  }
   catch (e) { $('#view').innerHTML = `<div class="state" role="alert"><b>Katalog belum bisa dimuat</b>${esc(e.message)}<br><button class="btn" data-retry>Muat ulang</button></div>`; }
 }
 function go(v) {
