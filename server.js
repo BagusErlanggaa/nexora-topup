@@ -309,10 +309,25 @@ async function syncOrder(o) {
 // ---------- payment gateway QRISGO ----------
 const busy = new Set();
 async function qris(action, fields) {
+  if (!settings.qrisApiKey) return { status: false, data: { pesan: 'QRIS API Key belum diatur di Admin.' } };
   const url = settings.qrisUrl || 'https://ariepulsa.com/api/qrisgo.php';
-  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ api_key: settings.qrisApiKey, action, ...fields }), signal: AbortSignal.timeout(30000) });
-  try { return await r.json(); } catch { return { status: false, data: { pesan: 'Respons gateway tidak valid' } }; }
+  const r = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      Accept: 'application/json',
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    },
+    body: new URLSearchParams({ api_key: settings.qrisApiKey, action, ...fields }),
+    signal: AbortSignal.timeout(30000),
+  });
+  const txt = await r.text();
+  try { return JSON.parse(txt); } catch {}
+  const idx = txt.indexOf('{');
+  if (idx >= 0) { try { return JSON.parse(txt.slice(idx)); } catch {} }
+  const snippet = txt.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+  console.error('QRIS non-JSON:', r.status, txt.slice(0, 300));
+  return { status: false, data: { pesan: `Respons gateway tidak valid (HTTP ${r.status}${snippet ? ': ' + snippet : ''})` } };
 }
 function parsePay(j) {
   const s = String((j.data && (j.data.status || j.data.status_deposit)) || '').toLowerCase();
