@@ -30,6 +30,8 @@ const settings = {
   apiId: process.env.API_ID || '',
   apiKey: process.env.API_KEY || '',
   baseUrl: process.env.BASE_URL || 'https://www.lanzstoreid.com/api/v1',
+  qrisMode: 'static',
+  qrisStatic: '00020101021126570011ID.DANA.WWW011893600915303344322602090334432260303UMI51440014ID.CO.QRIS.WWW0215ID10265549876300303UMI5204599953033605802ID5921Lanz Digital Solution6010Kota Depok6105165126304FAE1',
   qrisApiKey: process.env.QRIS_API_KEY || '',
   qrisUrl: process.env.QRIS_URL || 'https://ariepulsa.com/api/qrisgo.php',
   adminPassword: process.env.ADMIN_PASSWORD || '',
@@ -55,6 +57,8 @@ function applySettings(saved) {
   if (typeof saved.apiId === 'string' && saved.apiId) settings.apiId = saved.apiId;
   if (typeof saved.apiKey === 'string' && saved.apiKey) settings.apiKey = saved.apiKey;
   if (typeof saved.baseUrl === 'string' && saved.baseUrl) settings.baseUrl = saved.baseUrl;
+  if (['static', 'ariepulsa'].includes(saved.qrisMode)) settings.qrisMode = saved.qrisMode;
+  if (typeof saved.qrisStatic === 'string' && saved.qrisStatic.trim()) settings.qrisStatic = saved.qrisStatic.trim();
   if (typeof saved.qrisApiKey === 'string' && saved.qrisApiKey) settings.qrisApiKey = saved.qrisApiKey;
   if (typeof saved.qrisUrl === 'string' && saved.qrisUrl) settings.qrisUrl = saved.qrisUrl;
   if (typeof saved.adminPassword === 'string' && saved.adminPassword) settings.adminPassword = saved.adminPassword;
@@ -296,7 +300,7 @@ function statusLabel(o) {
   return { pending: 'Menunggu diproses', processing: 'Sedang diproses', success: 'Selesai', completed: 'Selesai', failed: 'Gagal, dana akan dikembalikan' }[o.provider_status] || 'Sedang diproses';
 }
 const pubOrder = o => ({ code: o.code, created: o.created, name: o.name, category: o.category, target: o.target, zone_id: o.zone_id, total: o.sell_total, status: o.status, provider_status: o.provider_status, label: statusLabel(o),
-  pay: o.status === 'waiting_payment' ? { link_qr: o.pay.link_qr, link_payment: o.pay.link_payment, total: o.pay.total, expires_at: o.expires_at } : undefined });
+  pay: o.status === 'waiting_payment' ? { mode: o.pay?.mode || 'ariepulsa', link_qr: o.pay.link_qr, link_payment: o.pay.link_payment, total: o.pay.total, expires_at: o.expires_at } : undefined });
 
 async function syncOrder(o) {
   if (!o.invoice_no || FINAL.includes(o.provider_status)) return;
@@ -355,9 +359,38 @@ async function fulfill(o) {
     return { ok: false, error: e.message };
   } finally { busy.delete(o.code); }
 }
+function crc16ccitt(str) {
+  let crc = 0xFFFF;
+  for (let i = 0; i < str.length; i++) {
+    crc ^= str.charCodeAt(i) << 8;
+    for (let j = 0; j < 8; j++) {
+      crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) : (crc << 1);
+      crc &= 0xFFFF;
+    }
+  }
+  return crc.toString(16).toUpperCase().padStart(4, '0');
+}
+
+function buildDynamicQris(staticStr, amount) {
+  let s = String(staticStr || '').replace(/\s+/g, '');
+  if (!s.startsWith('000201')) throw new Error('String QRIS statis tidak valid.');
+  if (s.slice(-8, -4) === '6304') s = s.slice(0, -8);
+  s = s.replace('010211', '010212');
+  const amt = String(Math.round(Number(amount)));
+  const tag54 = '54' + String(amt.length).padStart(2, '0') + amt;
+  const idx58 = s.indexOf('5802');
+  if (idx58 === -1) throw new Error('Format QRIS tidak memiliki tag negara (5802).');
+  const payload = s.slice(0, idx58) + tag54 + s.slice(idx58) + '6304';
+  return payload + crc16ccitt(payload);
+}
+
 async function checkPay(o) {
   if (o.status !== 'waiting_payment' || (o.checked && Date.now() - o.checked < 4000)) return;
   o.checked = Date.now();
+  if (o.pay && o.pay.mode === 'static') {
+    if (Date.now() > o.expires_at + 120000) { o.status = 'expired'; await saveOrder(o); }
+    return;
+  }
   const j = await qris('status-deposit', { kode_deposit: o.code });
   if (j.status !== true) return;
   const st = parsePay(j);
@@ -388,15 +421,26 @@ async function pub(req, res, u, p, m) {
     const t = totals(it);
     if (t.sell_total < 1000) return send(res, 422, { error: 'Nominal di bawah minimum pembayaran QRIS (Rp1.000).' });
     const code = 'ORD-' + crypto.randomBytes(4).toString('hex').toUpperCase();
-    const g = await qris('get-deposit', { jumlah: String(t.sell_total), reff_id: code, type_fee: settings.feeMode === 'buyer' ? '1' : '2' }).catch(e => ({ status: false, data: { pesan: e.message } }));
-    if (g.status !== true) { console.error('QRIS gagal:', g); return send(res, 502, { error: 'QRIS belum bisa dibuat: ' + ((g.data && g.data.pesan) || 'gateway bermasalah') }); }
-    const d = g.data || {}, paid = [d.total_bayar, d.jumlah_bayar, d.total, d.jumlah].map(Number).find(n => n > t.sell_total);
+    let fee = 0, pay;
+    if (settings.qrisMode === 'static') {
+      if (!settings.qrisStatic) return send(res, 502, { error: 'QRIS statis belum diatur di Admin.' });
+      let qrisText;
+      try { qrisText = buildDynamicQris(settings.qrisStatic, t.sell_total); }
+      catch (e) { return send(res, 502, { error: e.message }); }
+      const link_qr = 'https://api.qrserver.com/v1/create-qr-code/?size=300x300&margin=12&data=' + encodeURIComponent(qrisText);
+      pay = { mode: 'static', link_qr, link_payment: null, total: t.sell_total };
+    } else {
+      const g = await qris('get-deposit', { jumlah: String(t.sell_total), reff_id: code, type_fee: settings.feeMode === 'buyer' ? '1' : '2' }).catch(e => ({ status: false, data: { pesan: e.message } }));
+      if (g.status !== true) { console.error('QRIS gagal:', g); return send(res, 502, { error: 'QRIS belum bisa dibuat: ' + ((g.data && g.data.pesan) || 'gateway bermasalah') }); }
+      const d = g.data || {}, paid = [d.total_bayar, d.jumlah_bayar, d.total, d.jumlah].map(Number).find(n => n > t.sell_total);
+      fee = settings.feeMode === 'store' ? 150 + Math.ceil(t.sell_total * 0.01) : 0;
+      pay = { mode: 'ariepulsa', link_qr: d.link_qr, link_payment: d.link_payment, total: settings.feeMode === 'buyer' ? paid || null : null };
+    }
     const o = {
       code, created: new Date().toISOString(), expires_at: Date.now() + 15 * 60000,
       key: it.key, type: it.type, service_id: it.service_id, variant_id: it.variant_id, category: it.category, name: it.name,
       target, zone_id: zone, quantity: 1, whatsapp: wa, customer: name, ...t, status: 'waiting_payment',
-      fee: settings.feeMode === 'store' ? 150 + Math.ceil(t.sell_total * 0.01) : 0,
-      pay: { link_qr: d.link_qr, link_payment: d.link_payment, total: settings.feeMode === 'buyer' ? paid || null : null },
+      fee, pay,
     };
     orders.unshift(o); await saveOrder(o);
     return send(res, 201, { order: pubOrder(o) });
@@ -563,6 +607,8 @@ async function adm(req, res, u, p, m) {
     if (typeof b.apiId === 'string') settings.apiId = b.apiId.trim();
     if (typeof b.apiKey === 'string') settings.apiKey = b.apiKey.trim();
     if (typeof b.baseUrl === 'string' && b.baseUrl.trim()) settings.baseUrl = b.baseUrl.trim().replace(/\/+$/, '');
+    if (['static', 'ariepulsa'].includes(b.qrisMode)) settings.qrisMode = b.qrisMode;
+    if (typeof b.qrisStatic === 'string') settings.qrisStatic = b.qrisStatic.replace(/\s+/g, '');
     if (typeof b.qrisApiKey === 'string') settings.qrisApiKey = b.qrisApiKey.trim();
     if (typeof b.qrisUrl === 'string' && b.qrisUrl.trim()) settings.qrisUrl = b.qrisUrl.trim();
     if (typeof b.adminPassword === 'string' && b.adminPassword.trim()) settings.adminPassword = b.adminPassword.trim();

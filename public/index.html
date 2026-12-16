@@ -177,7 +177,7 @@ function showPay(o, wa) {
       <div class="qr"><img src="${esc(p.link_qr)}" width="260" height="260" alt="Kode QRIS untuk pesanan ${esc(o.code)}"></div>
       <div class="amt"><small>Total bayar</small><b>${rp(p.total || o.total)}</b></div>
       <div class="bar2" aria-hidden="true"><i id="pb"></i></div><p class="cd" id="cd"></p>
-      <p class="hint">Buka e-wallet atau mobile banking, pilih bayar dengan QRIS, lalu pindai kode ini. Status berubah sendiri setelah pembayaran masuk.</p><p class="hint" id="dlm" role="status"></p>
+      <p class="hint">${p.mode === 'static' ? `Pindai QRIS di atas dengan e-wallet atau mobile banking (nominal ${rp(p.total || o.total)} sudah terisi otomatis). Setelah transfer, tunggu konfirmasi admin${D?.store?.whatsapp ? ` atau <a href="https://wa.me/${esc(D.store.whatsapp)}?text=${encodeURIComponent('Halo, saya sudah bayar pesanan ' + o.code + ' (' + o.name + ')')}" target="_blank" rel="noopener">konfirmasi via WhatsApp</a>` : ''}.` : 'Buka e-wallet atau mobile banking, pilih bayar dengan QRIS, lalu pindai kode ini. Status berubah sendiri setelah pembayaran masuk.'}</p><p class="hint" id="dlm" role="status"></p>
     </div>
     ${foot2('<button class="btn ghost" data-close>Tutup</button>', `<button class="btn" data-dl="${esc((p.link_qr || '') + '|' + o.code)}">Unduh QRIS</button>`)}`);
   const tick = () => {
