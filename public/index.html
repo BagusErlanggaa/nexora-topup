@@ -10,6 +10,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="app.css">
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
 </head>
 <body>
 <div class="app">
@@ -169,17 +170,34 @@ async function submit() {
     showPay(order, w);
   } catch (e) { err(e.message); btn.disabled = false; btn.textContent = 'Pesan dan bayar'; }
 }
+function makeQrDataUrl(str) {
+  if (!str || typeof qrcode !== 'function') return '';
+  try {
+    const qr = qrcode(0, 'M');
+    qr.addData(str);
+    qr.make();
+    return qr.createDataURL(6, 12);
+  } catch { return ''; }
+}
 function showPay(o, wa) {
   clearInterval(timer);
   const p = o.pay || {}, end = p.expires_at || Date.now() + 9e5;
+  const qrImg = (p.link_qr && !p.link_qr.includes('api.qrserver.com')) ? p.link_qr : (makeQrDataUrl(p.qris_str) || p.link_qr || '');
   openSheet(`${head(`<span class="art sm t0" aria-hidden="true">${svg('qr')}</span>`, 'Bayar dengan QRIS', o.name + ' · ' + o.code)}
     <div class="sh-body center">
-      <div class="qr"><img src="${esc(p.link_qr)}" width="260" height="260" alt="Kode QRIS untuk pesanan ${esc(o.code)}"></div>
+      <div class="qr">${qrImg ? `<img id="qrImg" src="${esc(qrImg)}" width="260" height="260" alt="Kode QRIS untuk pesanan ${esc(o.code)}">` : '<p class="hint">QRIS tidak tersedia</p>'}</div>
       <div class="amt"><small>Total bayar</small><b>${rp(p.total || o.total)}</b></div>
       <div class="bar2" aria-hidden="true"><i id="pb"></i></div><p class="cd" id="cd"></p>
-      <p class="hint">${p.mode === 'static' ? `Pindai QRIS di atas dengan e-wallet atau mobile banking (nominal ${rp(p.total || o.total)} sudah terisi otomatis). Setelah transfer, tunggu konfirmasi admin${D?.store?.whatsapp ? ` atau <a href="https://wa.me/${esc(D.store.whatsapp)}?text=${encodeURIComponent('Halo, saya sudah bayar pesanan ' + o.code + ' (' + o.name + ')')}" target="_blank" rel="noopener">konfirmasi via WhatsApp</a>` : ''}.` : 'Buka e-wallet atau mobile banking, pilih bayar dengan QRIS, lalu pindai kode ini. Status berubah sendiri setelah pembayaran masuk.'}</p><p class="hint" id="dlm" role="status"></p>
+      <p class="hint">Buka e-wallet atau mobile banking, pilih bayar dengan QRIS, lalu pindai kode ini. Status berubah otomatis setelah pembayaran masuk.</p><p class="hint" id="dlm" role="status"></p>
     </div>
-    ${foot2('<button class="btn ghost" data-close>Tutup</button>', `<button class="btn" data-dl="${esc((p.link_qr || '') + '|' + o.code)}">Unduh QRIS</button>`)}`);
+    ${foot2('<button class="btn ghost" data-close>Tutup</button>', `<button class="btn" data-dl="${esc(qrImg + '|' + o.code)}">Unduh QRIS</button>`)}`);
+  const imgEl = $('#qrImg');
+  if (imgEl && p.qris_str) {
+    imgEl.onerror = () => {
+      const fb = makeQrDataUrl(p.qris_str);
+      if (fb && imgEl.src !== fb) imgEl.src = fb;
+    };
+  }
   const tick = () => {
     const ms = end - Date.now(), s = Math.max(0, Math.round(ms / 1000));
     $('#cd').textContent = s ? `Selesaikan dalam ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : 'Waktu bayar habis';

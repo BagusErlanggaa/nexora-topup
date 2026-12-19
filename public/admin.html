@@ -77,6 +77,7 @@ td input,td select{height:34px}
     <div class="tabs" role="tablist" id="tabs">
       <button role="tab" data-t="sum" aria-selected="true">Ringkasan</button>
       <button role="tab" data-t="ord">Pesanan</button>
+      <button role="tab" data-t="pay">Riwayat QRIS</button>
       <button role="tab" data-t="pro">Atur profit</button>
       <button role="tab" data-t="kat">Game dan gambar</button>
       <button role="tab" data-t="cat">Harga per layanan</button>
@@ -129,7 +130,7 @@ async function start() {
 }
 async function view() {
   const m = $('#main'); m.innerHTML = '<div class="empty">Memuat...</div>';
-  try { await ({ sum: vSum, ord: vOrd, pro: vPro, kat: vKat, cat: vCat, ip: vIp })[tab](m); } catch (e) { m.innerHTML = `<div class="err" role="alert">${esc(e.message)}</div>`; }
+  try { await ({ sum: vSum, ord: vOrd, pay: vPay, pro: vPro, kat: vKat, cat: vCat, ip: vIp })[tab](m); } catch (e) { m.innerHTML = `<div class="err" role="alert">${esc(e.message)}</div>`; }
 }
 
 // ----- ringkasan -----
@@ -163,6 +164,23 @@ async function vOrd(m) {
       : o.status === 'paid' ? `<button class="btn good sm" data-a="approve" data-c="${o.code}">Kirim ulang</button>` : o.invoice_no && !['success', 'failed', 'completed'].includes(o.provider_status) ? `<button class="btn ghost sm" data-a="sync" data-c="${o.code}">Cek status</button>` : ''}</td></tr>`;
   }).join('')}</tbody></table></div>`;
 }
+
+// ----- riwayat QRIS LANZ -----
+async function vPay(m) {
+  const j = await api('/admin/api/payments?per_page=30');
+  const rows = Array.isArray(j.data) ? j.data : (j.data && Array.isArray(j.data.data) ? j.data.data : []);
+  if (!rows.length) return m.innerHTML = '<div class="empty">Belum ada riwayat tagihan QRIS di akun LANZ.</div>';
+  const badge = s => /succ|paid|lunas|completed|settlement/i.test(s) ? 'good' : /fail|expire|cancel|batal/i.test(s) ? 'bad' : 'warn';
+  m.innerHTML = `<div class="tw"><table><thead><tr><th>Kode Deposit</th><th>Ref</th><th>Gateway</th><th class="n">Nominal</th><th class="n">Biaya</th><th class="n">Total Bayar</th><th>Status</th></tr></thead><tbody>${rows.map(x => `<tr>
+    <td><b>${esc(x.kode_deposit)}</b>${x.created_at ? `<br><small class="hint">${new Date(x.created_at).toLocaleString('id-ID')}</small>` : ''}</td>
+    <td>${esc(x.ref_id || '-')}</td>
+    <td>${esc(x.gateway || x.metode || 'QRIS')}</td>
+    <td class="n">${rp(x.amount || 0)}</td>
+    <td class="n">${rp(x.fee || 0)}</td>
+    <td class="n"><b>${rp(x.total_pay || x.amount || 0)}</b></td>
+    <td><span class="badge ${badge(x.status || '')}">${esc(x.status || 'pending')}</span></td>
+  </tr>`).join('')}</tbody></table></div>`;
+}
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-a]'); if (!b) return;
   if (b.dataset.a === 'approve' && !confirm('Saldo LS akan terpotong. Lanjutkan?')) return;
@@ -193,14 +211,10 @@ async function vPro(m) {
       ${S.logo ? '<button type="button" class="btn ghost sm" id="delLogo">Hapus logo</button>' : ''}
     </div>
     <label for="spi">Biaya QRIS (Rp150 + 1%) ditanggung</label><select id="spi"><option value="store" ${S.feeMode === 'store' ? 'selected' : ''}>Toko (pelanggan bayar sesuai harga jual)</option><option value="buyer" ${S.feeMode === 'buyer' ? 'selected' : ''}>Pelanggan (ditambahkan ke total bayar)</option></select><p class="hint">Jika ditanggung toko, estimasi biayanya dikurangkan dari untung di tab Pesanan.</p></div>
-    <div class="panel"><h3>Integrasi API &amp; Keamanan (Database)</h3><p class="hint">Konfigurasi provider LANZ, metode QRIS, dan password admin disimpan di Supabase.</p>
+    <div class="panel"><h3>Integrasi API &amp; Keamanan (Database)</h3><p class="hint">Pembayaran QRIS dan pemenuhan pesanan otomatis menggunakan Payment Gateway LANZ (mengikuti gateway aktif di akun LANZ Anda) dan disimpan di Supabase.</p>
     <div class="grid2"><div><label for="apiId">LANZ API ID</label><input id="apiId" value="${esc(S.apiId || '')}"></div>
     <div><label for="apiKey">LANZ API Key</label><input id="apiKey" value="${esc(S.apiKey || '')}"></div></div>
     <label for="baseUrl">LANZ Base URL</label><input id="baseUrl" value="${esc(S.baseUrl || '')}">
-    <label for="qrisMode">Metode QRIS</label><select id="qrisMode"><option value="static" ${S.qrisMode !== 'ariepulsa' ? 'selected' : ''}>QRIS Statis (otomatis isi nominal + konfirmasi manual di tab Pesanan)</option><option value="ariepulsa" ${S.qrisMode === 'ariepulsa' ? 'selected' : ''}>Ariepulsa QRISGO (otomatis via API)</option></select>
-    <label for="qrisStatic">String QRIS Statis</label><input id="qrisStatic" value="${esc(S.qrisStatic || '')}" placeholder="000201010211...6304XXXX"><p class="hint">Server otomatis mengubah QRIS statis menjadi dinamis sesuai total bayar (termasuk margin). Setelah pembeli bayar, klik <b>Tandai lunas dan kirim</b> di tab Pesanan.</p>
-    <div class="grid2"><div><label for="qrisKey">QRIS API Key (Ariepulsa)</label><input id="qrisKey" value="${esc(S.qrisApiKey || '')}"></div>
-    <div><label for="qrisUrl">QRIS URL (Ariepulsa)</label><input id="qrisUrl" value="${esc(S.qrisUrl || '')}"></div></div>
     <label for="admPw">Password admin baru</label><input id="admPw" type="password" autocomplete="new-password" placeholder="${S.hasAdminPassword ? 'Kosongkan jika tidak ingin mengubah' : 'Atur password admin'}"></div>
     <button class="btn" id="savePro">Simpan pengaturan</button>`;
   $('#upLogo').onclick = () => {
@@ -227,8 +241,6 @@ async function vPro(m) {
       const payload = {
         storeName: $('#sn').value, whatsapp: $('#swa').value, feeMode: $('#spi').value, rounding: +$('#rnd').value,
         apiId: $('#apiId').value, apiKey: $('#apiKey').value, baseUrl: $('#baseUrl').value,
-        qrisMode: $('#qrisMode').value, qrisStatic: $('#qrisStatic').value,
-        qrisApiKey: $('#qrisKey').value, qrisUrl: $('#qrisUrl').value,
         profit: { default: rule('default'), byType: Object.fromEntries(Object.keys(TYPES).map(t => [t, rule(t)])) },
       };
       if ($('#admPw').value.trim()) payload.adminPassword = $('#admPw').value.trim();

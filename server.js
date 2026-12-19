@@ -1,6 +1,7 @@
 'use strict';
 // Toko reseller LANZ STORE ID (NEXORA). Tanpa dependensi, butuh Node.js 18+
-const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
+const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto'), dns = require('dns');
+if (dns.setDefaultResultOrder) dns.setDefaultResultOrder('ipv4first');
 const ROOT = __dirname, PUB = path.join(ROOT, 'public');
 
 // ---------- .env ----------
@@ -30,10 +31,6 @@ const settings = {
   apiId: process.env.API_ID || '',
   apiKey: process.env.API_KEY || '',
   baseUrl: process.env.BASE_URL || 'https://www.lanzstoreid.com/api/v1',
-  qrisMode: 'static',
-  qrisStatic: '00020101021126570011ID.DANA.WWW011893600915303344322602090334432260303UMI51440014ID.CO.QRIS.WWW0215ID10265549876300303UMI5204599953033605802ID5921Lanz Digital Solution6010Kota Depok6105165126304FAE1',
-  qrisApiKey: process.env.QRIS_API_KEY || '',
-  qrisUrl: process.env.QRIS_URL || 'https://ariepulsa.com/api/qrisgo.php',
   adminPassword: process.env.ADMIN_PASSWORD || '',
   lastServicesSync: 0,
   // per kategori: { show: true|false (tanpa nilai = otomatis), img: "/images/xxx" }
@@ -57,10 +54,6 @@ function applySettings(saved) {
   if (typeof saved.apiId === 'string' && saved.apiId) settings.apiId = saved.apiId;
   if (typeof saved.apiKey === 'string' && saved.apiKey) settings.apiKey = saved.apiKey;
   if (typeof saved.baseUrl === 'string' && saved.baseUrl) settings.baseUrl = saved.baseUrl;
-  if (['static', 'ariepulsa'].includes(saved.qrisMode)) settings.qrisMode = saved.qrisMode;
-  if (typeof saved.qrisStatic === 'string' && saved.qrisStatic.trim()) settings.qrisStatic = saved.qrisStatic.trim();
-  if (typeof saved.qrisApiKey === 'string' && saved.qrisApiKey) settings.qrisApiKey = saved.qrisApiKey;
-  if (typeof saved.qrisUrl === 'string' && saved.qrisUrl) settings.qrisUrl = saved.qrisUrl;
   if (typeof saved.adminPassword === 'string' && saved.adminPassword) settings.adminPassword = saved.adminPassword;
   if (saved.lastServicesSync) settings.lastServicesSync = Number(saved.lastServicesSync) || 0;
   if (saved.cats) settings.cats = saved.cats;
@@ -166,8 +159,8 @@ async function loadStorage() {
   const saved = Array.isArray(sRows) && sRows[0] ? sRows[0].data : null;
   if (saved) applySettings(saved);
   // Pastikan konfigurasi awal dari .env ikut tersimpan ke database jika belum ada
-  if (!saved || !saved.apiId || !saved.qrisApiKey || !saved.adminPassword) {
-    if (settings.apiId || settings.qrisApiKey || settings.adminPassword) await saveSettings();
+  if (!saved || !saved.apiId || !saved.adminPassword) {
+    if (settings.apiId || settings.adminPassword) await saveSettings();
   }
   await loadOrders();
   const svRows = [];
@@ -205,7 +198,13 @@ async function lanz(method, p, body) {
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(25000),
   });
-  let json; try { json = await r.json(); } catch { json = { success: false, message: 'Respons provider tidak valid' }; }
+  const txt = await r.text();
+  let json;
+  try { json = txt ? JSON.parse(txt) : { success: false, message: `HTTP ${r.status}` }; }
+  catch {
+    const snip = txt.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+    json = { success: false, message: `HTTP ${r.status}: ${snip || 'Respons provider tidak valid'}` };
+  }
   return { status: r.status, json };
 }
 
@@ -300,7 +299,7 @@ function statusLabel(o) {
   return { pending: 'Menunggu diproses', processing: 'Sedang diproses', success: 'Selesai', completed: 'Selesai', failed: 'Gagal, dana akan dikembalikan' }[o.provider_status] || 'Sedang diproses';
 }
 const pubOrder = o => ({ code: o.code, created: o.created, name: o.name, category: o.category, target: o.target, zone_id: o.zone_id, total: o.sell_total, status: o.status, provider_status: o.provider_status, label: statusLabel(o),
-  pay: o.status === 'waiting_payment' ? { mode: o.pay?.mode || 'ariepulsa', link_qr: o.pay.link_qr, link_payment: o.pay.link_payment, total: o.pay.total, expires_at: o.expires_at } : undefined });
+  pay: o.status === 'waiting_payment' ? { mode: o.pay?.mode || 'lanz', kode_deposit: o.pay?.kode_deposit, gateway: o.pay?.gateway, link_qr: o.pay?.link_qr, qris_str: o.pay?.qris_str, link_payment: o.pay?.link_payment, total: o.pay?.total, expires_at: o.expires_at } : undefined });
 
 async function syncOrder(o) {
   if (!o.invoice_no || FINAL.includes(o.provider_status)) return;
@@ -310,32 +309,12 @@ async function syncOrder(o) {
   if (json && json.success && json.data && json.data.status) { o.provider_status = json.data.status; await saveOrder(o); }
 }
 
-// ---------- payment gateway QRISGO ----------
+// ---------- payment gateway LANZ ----------
 const busy = new Set();
-async function qris(action, fields) {
-  if (!settings.qrisApiKey) return { status: false, data: { pesan: 'QRIS API Key belum diatur di Admin.' } };
-  const url = settings.qrisUrl || 'https://ariepulsa.com/api/qrisgo.php';
-  const r = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-      Accept: 'application/json',
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-    },
-    body: new URLSearchParams({ api_key: settings.qrisApiKey, action, ...fields }),
-    signal: AbortSignal.timeout(30000),
-  });
-  const txt = await r.text();
-  try { return JSON.parse(txt); } catch {}
-  const idx = txt.indexOf('{');
-  if (idx >= 0) { try { return JSON.parse(txt.slice(idx)); } catch {} }
-  const snippet = txt.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
-  console.error('QRIS non-JSON:', r.status, txt.slice(0, 300));
-  return { status: false, data: { pesan: `Respons gateway tidak valid (HTTP ${r.status}${snippet ? ': ' + snippet : ''})` } };
-}
 function parsePay(j) {
-  const s = String((j.data && (j.data.status || j.data.status_deposit)) || '').toLowerCase();
-  if (/succ|sukses|berhasil|paid|lunas/.test(s)) return 'paid';
+  const d = j && j.data;
+  const s = String((d && (d.status || d.status_deposit)) || '').toLowerCase();
+  if (/succ|sukses|berhasil|paid|lunas|completed|settlement/.test(s)) return 'paid';
   if (/fail|gagal|expire|kadaluarsa|cancel|batal/.test(s)) return 'dead';
   return 'pending';
 }
@@ -359,41 +338,21 @@ async function fulfill(o) {
     return { ok: false, error: e.message };
   } finally { busy.delete(o.code); }
 }
-function crc16ccitt(str) {
-  let crc = 0xFFFF;
-  for (let i = 0; i < str.length; i++) {
-    crc ^= str.charCodeAt(i) << 8;
-    for (let j = 0; j < 8; j++) {
-      crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) : (crc << 1);
-      crc &= 0xFFFF;
-    }
-  }
-  return crc.toString(16).toUpperCase().padStart(4, '0');
-}
-
-function buildDynamicQris(staticStr, amount) {
-  let s = String(staticStr || '').replace(/\s+/g, '');
-  if (!s.startsWith('000201')) throw new Error('String QRIS statis tidak valid.');
-  if (s.slice(-8, -4) === '6304') s = s.slice(0, -8);
-  s = s.replace('010211', '010212');
-  const amt = String(Math.round(Number(amount)));
-  const tag54 = '54' + String(amt.length).padStart(2, '0') + amt;
-  const idx58 = s.indexOf('5802');
-  if (idx58 === -1) throw new Error('Format QRIS tidak memiliki tag negara (5802).');
-  const payload = s.slice(0, idx58) + tag54 + s.slice(idx58) + '6304';
-  return payload + crc16ccitt(payload);
-}
 
 async function checkPay(o) {
   if (o.status !== 'waiting_payment' || (o.checked && Date.now() - o.checked < 4000)) return;
   o.checked = Date.now();
-  if (o.pay && o.pay.mode === 'static') {
+  const kode = o.pay && o.pay.kode_deposit;
+  if (!kode) {
     if (Date.now() > o.expires_at + 120000) { o.status = 'expired'; await saveOrder(o); }
     return;
   }
-  const j = await qris('status-deposit', { kode_deposit: o.code });
-  if (j.status !== true) return;
-  const st = parsePay(j);
+  const { status, json } = await lanz('GET', '/payment/' + encodeURIComponent(kode));
+  if (status !== 200 || !json || !json.success) {
+    if (Date.now() > o.expires_at + 120000) { o.status = 'expired'; await saveOrder(o); }
+    return;
+  }
+  const st = parsePay(json);
   if (st === 'paid') { o.status = 'paid'; o.paid_at = new Date().toISOString(); await saveOrder(o); await fulfill(o); }
   else if (st === 'dead' || Date.now() > o.expires_at + 120000) { o.status = 'expired'; await saveOrder(o); }
 }
@@ -408,7 +367,7 @@ async function pub(req, res, u, p, m) {
     } catch (e) { return send(res, 502, { error: 'Katalog belum bisa dimuat: ' + e.message }); }
   }
   if (p === '/api/orders' && m === 'POST') {
-    if (limited(ipOf(req), 8)) return send(res, 429, { error: 'Terlalu banyak permintaan, coba lagi sebentar.' });
+    if (limited(ipOf(req), 30)) return send(res, 429, { error: 'Terlalu banyak permintaan, coba lagi sebentar.' });
     const b = await readBody(req);
     const items = await loadItems().catch(() => []);
     const it = items.find(x => x.key === b.key);
@@ -421,21 +380,17 @@ async function pub(req, res, u, p, m) {
     const t = totals(it);
     if (t.sell_total < 1000) return send(res, 422, { error: 'Nominal di bawah minimum pembayaran QRIS (Rp1.000).' });
     const code = 'ORD-' + crypto.randomBytes(4).toString('hex').toUpperCase();
-    let fee = 0, pay;
-    if (settings.qrisMode === 'static') {
-      if (!settings.qrisStatic) return send(res, 502, { error: 'QRIS statis belum diatur di Admin.' });
-      let qrisText;
-      try { qrisText = buildDynamicQris(settings.qrisStatic, t.sell_total); }
-      catch (e) { return send(res, 502, { error: e.message }); }
-      const link_qr = 'https://api.qrserver.com/v1/create-qr-code/?size=300x300&margin=12&data=' + encodeURIComponent(qrisText);
-      pay = { mode: 'static', link_qr, link_payment: null, total: t.sell_total };
-    } else {
-      const g = await qris('get-deposit', { jumlah: String(t.sell_total), reff_id: code, type_fee: settings.feeMode === 'buyer' ? '1' : '2' }).catch(e => ({ status: false, data: { pesan: e.message } }));
-      if (g.status !== true) { console.error('QRIS gagal:', g); return send(res, 502, { error: 'QRIS belum bisa dibuat: ' + ((g.data && g.data.pesan) || 'gateway bermasalah') }); }
-      const d = g.data || {}, paid = [d.total_bayar, d.jumlah_bayar, d.total, d.jumlah].map(Number).find(n => n > t.sell_total);
-      fee = settings.feeMode === 'store' ? 150 + Math.ceil(t.sell_total * 0.01) : 0;
-      pay = { mode: 'ariepulsa', link_qr: d.link_qr, link_payment: d.link_payment, total: settings.feeMode === 'buyer' ? paid || null : null };
+    const { status: pStatus, json: g } = await lanz('POST', '/payment/create', { amount: t.sell_total, ref_id: code }).catch(e => ({ status: 0, json: { success: false, message: e.message } }));
+    if (!g || !g.success || !g.data || (pStatus !== 201 && pStatus !== 200)) {
+      console.error('QRIS gagal:', pStatus, g);
+      const msg = (g && (g.message || g.error || g.msg || g.title || (g.data && g.data.pesan))) || (pStatus ? `HTTP ${pStatus}` : 'gateway bermasalah');
+      return send(res, 502, { error: 'QRIS belum bisa dibuat: ' + msg });
     }
+    const d = g.data;
+    const totalPay = Number(d.total_pay || d.amount || t.sell_total);
+    const linkQr = d.qris_url || null;
+    const fee = totalPay > t.sell_total ? 0 : (Number(d.fee) || 0);
+    const pay = { mode: 'lanz', kode_deposit: d.kode_deposit, gateway: d.gateway || 'QRIS', link_qr: linkQr, qris_str: d.qris_str || null, total: totalPay };
     const o = {
       code, created: new Date().toISOString(), expires_at: Date.now() + 15 * 60000,
       key: it.key, type: it.type, service_id: it.service_id, variant_id: it.variant_id, category: it.category, name: it.name,
@@ -607,10 +562,6 @@ async function adm(req, res, u, p, m) {
     if (typeof b.apiId === 'string') settings.apiId = b.apiId.trim();
     if (typeof b.apiKey === 'string') settings.apiKey = b.apiKey.trim();
     if (typeof b.baseUrl === 'string' && b.baseUrl.trim()) settings.baseUrl = b.baseUrl.trim().replace(/\/+$/, '');
-    if (['static', 'ariepulsa'].includes(b.qrisMode)) settings.qrisMode = b.qrisMode;
-    if (typeof b.qrisStatic === 'string') settings.qrisStatic = b.qrisStatic.replace(/\s+/g, '');
-    if (typeof b.qrisApiKey === 'string') settings.qrisApiKey = b.qrisApiKey.trim();
-    if (typeof b.qrisUrl === 'string' && b.qrisUrl.trim()) settings.qrisUrl = b.qrisUrl.trim();
     if (typeof b.adminPassword === 'string' && b.adminPassword.trim()) settings.adminPassword = b.adminPassword.trim();
     if (b.profit) {
       const d = cleanRule(b.profit.default); if (d) settings.profit.default = d;
@@ -624,6 +575,13 @@ async function adm(req, res, u, p, m) {
     }
     await saveSettings(); return send(res, 200, pubSettings());
   }
+  if (p === '/admin/api/payments' && m === 'GET') {
+    const perPage = Math.min(100, Math.max(1, +u.searchParams.get('per_page') || 15));
+    const page = Math.max(1, +u.searchParams.get('page') || 1);
+    const { status, json } = await lanz('GET', `/payments?per_page=${perPage}&page=${page}`).catch(e => ({ status: 0, json: { success: false, message: e.message } }));
+    if (status !== 200 || !json || !json.success) return send(res, 502, { error: (json && json.message) || 'Gagal memuat riwayat QRIS.' });
+    return send(res, 200, json);
+  }
   if (p === '/admin/api/orders') {
     if (process.env.VERCEL) await loadOrders().catch(() => {});
     return send(res, 200, { orders: orders.map(adminOrder) });
@@ -636,7 +594,7 @@ async function adm(req, res, u, p, m) {
     if (mo[2] === 'sync') { o.synced = 0; await syncOrder(o); return send(res, 200, { order: adminOrder(o) }); }
     if (mo[2] === 'reject') {
       if (o.status !== 'waiting_payment') return send(res, 409, { error: 'Hanya pesanan yang belum dibayar yang bisa ditolak.' });
-      o.status = 'rejected'; await saveOrder(o); qris('cancel-deposit', { kode_deposit: o.code }).catch(() => {});
+      o.status = 'rejected'; await saveOrder(o);
       return send(res, 200, { order: adminOrder(o) });
     }
     if (o.status === 'waiting_payment') { o.status = 'paid'; o.paid_at = new Date().toISOString(); o.manual = true; await saveOrder(o); }
@@ -673,7 +631,8 @@ function ensureInit() {
   if (!initPromise) {
     initPromise = loadStorage().catch(e => {
       initPromise = null;
-      console.error('! Gagal memuat data dari Supabase:', e.message);
+      const reason = e && e.cause ? (e.cause.code || e.cause.message || e.message) : e.message;
+      console.error('! Gagal memuat data dari Supabase:', reason);
     });
   }
   return initPromise;
